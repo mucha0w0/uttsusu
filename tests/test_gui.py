@@ -36,6 +36,15 @@ class GuiHelpersTest(unittest.TestCase):
         self.assertEqual(validate(filled()), [])
         self.assertIn("CVVC音源フォルダ", validate(filled(voicebank="")))
 
+    def test_tempo_default_is_240_and_old_default_migrates(self):
+        self.assertEqual(DEFAULTS["tempo"], "240")
+        argv = build_argv(filled())
+        self.assertEqual(argv[argv.index("--tempo") + 1], "240")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            save_settings(filled(tempo="120"), path)
+            self.assertEqual(load_settings(path)["tempo"], "240")
+
     def test_settings_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"

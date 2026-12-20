@@ -22,7 +22,7 @@ def _write_json(path: Path, data) -> None:
 
 
 def _add_note_options(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--tempo", type=float, default=120.0)
+    p.add_argument("--tempo", type=float, default=240.0)
     p.add_argument("--transpose", type=int, default=0)
     p.add_argument("--flags", default="")
     p.add_argument("--vowel-drop-ms", type=float, default=30.0)
