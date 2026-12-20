@@ -74,6 +74,11 @@ def _layout(notes: list[Note]) -> list[dict]:
                 ovl = auto_ovl * ratio
             if prev_dur - pre < 5:
                 ovl = max(ovl, 5 - (prev_dur - pre))
+        # Cap overlap itself (not just the envelope fades): capping
+        # only the fades makes fade-in/out asymmetric around the
+        # boundary, so both samples play at full gain for tens of ms
+        # (重なり) or neither does (途切れ).
+        ovl = min(ovl, 30.0)
         layout.append({"pre": max(0.0, pre), "overlap": ovl,
                        "stp": auto_pre - max(0.0, pre),
                        "dur_correction": 0.0, "envelope": None})
@@ -92,24 +97,20 @@ def _layout(notes: list[Note]) -> list[dict]:
         # fade-in = overlap when crossfading, fade-out = next overlap,
         # both capped at 30ms for speech-rate notes.
         pre, ovl = layout[i]["pre"], layout[i]["overlap"]
-        fade_in = min(ovl, 30.0) if (i > 0 and notes[i - 1].kind != "rest"
+        fade_in = ovl if (i > 0 and notes[i - 1].kind != "rest"
                           and ovl > 0) else 5.0
-        fade_out = min(tail_overlap, 30.0) if tail_overlap > 0 else 10.0
+        fade_out = tail_overlap if tail_overlap > 0 else 10.0
         p0 = -pre
         p1 = max(p0 + 5, p0 + fade_in)
         p2 = max(0.0, p1)
         p4 = note.duration_ms - tail_intrude + tail_overlap
         p3 = max(p2, p4 - fade_out)
-        # wavtool envelope args: p1 p2 p3 v1 v2 v3 v4 overlap p4 p5 v5
-        # Points: start ->p1-> p2 ->p5-> ... ->p3-> p4 -> end, where
-        # p1/p2/p5 are distances from the left and p3/p4 from the right.
-        # Our env0 is the sample start (p1=0, v1=0), env1 is fade-in
-        # end (p2=fade-in), env2 the boundary (p5), env3 fade-out start
-        # (p3=fade-out), env4 the envelope end, which sits `pre` before
-        # the sample end (p4=pre, v4=0).
+        # wavtool envelope args, exactly OpenUtau ExeWavtool.GetEnvelope:
+        # [0, env1-env0, env4-env3, env0.Y, env1.Y, env3.Y, env4.Y,
+        #  overlap, 0, env2-env1, env2.Y]
         layout[i]["envelope"] = [
             "0", _fmt(p1 - p0), _fmt(p4 - p3), "0", "100", "100", "0",
-            _fmt(ovl), _fmt(pre), _fmt(p2 - p1), "100"]
+            _fmt(ovl), "0", _fmt(p2 - p1), "100"]
     return layout
 
 
