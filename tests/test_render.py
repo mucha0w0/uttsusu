@@ -67,11 +67,15 @@ class ClosureTest(unittest.TestCase):
             {"phone": "o", "start": 0.30, "end": 0.45},
         ]
         f0 = F0Track([(t / 100, 200.0) for t in range(50)])
-        notes, _ = build_notes(moras, phones, f0, vb, NoteConfig())
+        notes, _ = build_notes(moras, phones, f0, vb, NoteConfig(),
+                               total_duration_s=0.53)
         self.assertEqual([n.alias for n in notes],
-                         ["- ず", "u t", "と", "o R"])
+                         ["R", "- ず", "u t", "と", "o R"])
         # VC = closure 100ms + t 50ms; no っ/cl alias note
-        self.assertAlmostEqual(notes[1].duration_ms, 150)
+        self.assertAlmostEqual(notes[2].duration_ms, 150)
+        # Total = teacher length exactly (leading rest + tail ending)
+        self.assertAlmostEqual(
+            sum(n.duration_ms for n in notes), 530)
 
 
 class KanaPrefixAliasTest(unittest.TestCase):
@@ -92,9 +96,10 @@ class KanaPrefixAliasTest(unittest.TestCase):
             {"phone": "a", "start": 0.30, "end": 0.45},
         ]
         f0 = F0Track([(t / 100, 200.0) for t in range(50)])
-        notes, warnings = build_notes(moras, phones, f0, vb, NoteConfig())
+        notes, warnings = build_notes(moras, phones, f0, vb, NoteConfig(),
+                                      total_duration_s=0.53)
         self.assertEqual([n.alias for n in notes],
-                         ["- か", "あ s", "さ", "あ R"])
+                         ["R", "- か", "あ s", "さ", "あ R"])
 
 
 class PauseMoraTest(unittest.TestCase):
@@ -111,3 +116,37 @@ class PauseMoraTest(unittest.TestCase):
         self.assertEqual([(m.text, m.kind) for m in moras],
                          [("わ", "CV"), ("", "rest"), ("ん", "N")])
         self.assertEqual(moras[2].vowel, "N")
+
+
+class SilenceRefineTest(unittest.TestCase):
+    def test_pause_not_absorbed_into_vowel(self):
+        import math
+        import struct
+        import tempfile
+        import wave
+        from uttsusu.align import refine_silence
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "teacher.wav"
+            rate = 44100
+            frames = []
+            for i in range(rate):  # 0.4s tone, 0.3s silence, 0.3s tone
+                t = i / rate
+                v = 8000 * math.sin(2 * math.pi * 200 * t) \
+                    if t < 0.4 or t >= 0.7 else 0
+                frames.append(struct.pack("<h", int(v)))
+            with wave.open(str(path), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(rate)
+                w.writeframes(b"".join(frames))
+            # Aligner absorbed the pause into the vowel interval.
+            phones = [{"phone": "a", "role": "V", "start": 0.1, "end": 0.7},
+                      {"phone": "k", "role": "C", "start": 0.7, "end": 0.75},
+                      {"phone": "a", "role": "V", "start": 0.75, "end": 1.0}]
+            out = refine_silence(path, phones)
+            vowel = [p for p in out if p["role"] == "V"][0]
+            self.assertAlmostEqual(vowel["end"], 0.4, delta=0.02)
+            rests = [p for p in out if p["role"] == "rest"]
+            self.assertTrue(any(abs(r["start"] - 0.4) < 0.02
+                                and abs(r["end"] - 0.7) < 0.02
+                                for r in rests))

@@ -7,7 +7,8 @@ import shlex
 import sys
 from pathlib import Path
 
-from .align import EngineAligner, load_alignment_json
+from .align import (EngineAligner, load_alignment_json,
+                    refine_silence, wav_duration)
 from .notes import NoteConfig, Voicebank, build_notes
 from .phonemes import moras_from_kana, moras_from_query
 from .pitch import F0Track, f0_with_praat, load_f0
@@ -135,6 +136,11 @@ def main(argv=None) -> int:
         alignment = aligner.align(teacher_wav, moras)
     else:
         parser.error("--alignment-jsonか--align-engine-dirが必要です")
+    try:
+        alignment["phones"] = refine_silence(teacher_wav,
+                                             alignment["phones"])
+    except Exception as exc:  # timing refinement is best-effort
+        print(f"警告: 無音区間の精密化に失敗: {exc}", file=sys.stderr)
     f0: F0Track = alignment["f0"]
     if args.f0_json:
         f0 = load_f0(args.f0_json)
@@ -148,7 +154,9 @@ def main(argv=None) -> int:
     cfg = NoteConfig(tempo=args.tempo, transpose=args.transpose,
                      flags=args.flags, vowel_drop_ms=args.vowel_drop_ms,
                      consonant_drop_ms=args.consonant_drop_ms)
-    notes, warnings = build_notes(moras, alignment["phones"], f0, vb, cfg)
+    notes, warnings = build_notes(
+        moras, alignment["phones"], f0, vb, cfg,
+        total_duration_s=wav_duration(teacher_wav))
     _write_json(work / "notes.json",
                 {"voicebank": vb.name, "warnings": warnings,
                  "notes": [n.to_dict() for n in notes]})

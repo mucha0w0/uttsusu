@@ -84,7 +84,7 @@ def _layout(notes: list[Note]) -> list[dict]:
         pre, ovl = layout[i]["pre"], layout[i]["overlap"]
         fade_in = ovl if (i > 0 and notes[i - 1].kind != "rest"
                           and ovl > 0) else 5.0
-        fade_out = tail_overlap if tail_overlap > 0 else 35.0
+        fade_out = tail_overlap if tail_overlap > 0 else 10.0
         p0 = -pre
         p1 = max(p0 + 5, p0 + fade_in)
         p2 = max(0.0, p1)
@@ -104,14 +104,21 @@ def build_commands(notes: list[Note], vb: Voicebank, resampler: str,
     cache_dir = Path(cache_dir)
     layout = _layout(notes)
     commands: list[list[str]] = []
+    cum_ms = 0.0
+    prev_ticks = 0
     for note, lay in zip(notes, layout):
-        ticks = note.duration_ms * cfg.tempo * 480 / 60000
+        # Error-diffused tick rounding: cumulative position stays exact
+        # instead of drifting up to half a tick per note.
+        cum_ms += note.duration_ms
+        total_ticks = round(cum_ms * cfg.tempo * 480 / 60000)
+        ticks = total_ticks - prev_ticks
+        prev_ticks = total_ticks
         if note.kind == "rest":
             silence = vb.root / "R.wav"
             if not silence.exists():
                 silence = cache_dir / "silence.wav"
             commands.append([wavtool, str(out_wav), str(silence), "0",
-                             f"{ticks:.0f}@{cfg.tempo:g}",
+                             f"{ticks}@{cfg.tempo:g}",
                              "0", "0", "0", "0", "0", "0", "0", "0", "0",
                              "0", "0"])
             continue
@@ -139,7 +146,7 @@ def build_commands(notes: list[Note], vb: Voicebank, resampler: str,
             _fmt(oto.consonant), _fmt(oto.cutoff), _fmt(note.intensity),
             _fmt(cfg.modulation), f"!{cfg.tempo:g}", note.pitchbend,
         ])
-        dur = (f"{ticks:.0f}@{cfg.tempo:g}"
+        dur = (f"{ticks}@{cfg.tempo:g}"
                f"{lay['dur_correction']:+.1f}".rstrip("0").rstrip("."))
         commands.append([
             wavtool, str(out_wav), str(cache), _fmt(lay["stp"]),

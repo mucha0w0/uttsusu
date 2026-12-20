@@ -134,7 +134,7 @@ class NoteConfig:
     tempo: float = 120.0
     transpose: int = 0                 # semitones
     default_note: int = 60             # when no F0 is available
-    min_note_ms: float = 30.0
+    min_note_ms: float = 5.0
     vowel_drop_ms: float = 30.0        # shorter + unvoiced -> devoiced
     consonant_drop_ms: float = 10.0    # shorter VC -> omitted
     voiced_ratio_min: float = 0.3
@@ -240,7 +240,8 @@ def _velocity_for(oto: OtoEntry | None, target_cons_ms: float) -> float:
 
 
 def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
-                vb: Voicebank, config: NoteConfig | None = None
+                vb: Voicebank, config: NoteConfig | None = None,
+                total_duration_s: float | None = None
                 ) -> tuple[list[Note], list[str]]:
     cfg = config or NoteConfig()
     per_mora, pauses, warnings = _match_intervals(moras, phones)
@@ -288,14 +289,44 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
             phrases[-1].append(i)
     phrases = [p for p in phrases if p]
 
+    def phrase_first_vowel_ms(phrase):
+        for idx in phrase:
+            spans = per_mora.get(idx, {})
+            if spans.get("V"):
+                return spans["V"]["start"] * 1000
+            if spans.get("C"):
+                return spans["C"]["end"] * 1000
+        return 0.0
+
+    def phrase_last_end_ms(phrase):
+        for idx in reversed(phrase):
+            spans = per_mora.get(idx, {})
+            span = spans.get("V") or spans.get("C")
+            if span:
+                return span["end"] * 1000
+        return 0.0
+
     for phrase_no, phrase in enumerate(phrases):
-        if phrase_no > 0:
-            pause = pauses[pause_idx] if pause_idx < len(pauses) \
-                else cfg.pause_ms
+        if phrase_no == 0:
+            # Leading silence: rest up to the first vowel onset so the
+            # output timeline matches the teacher's absolute timing.
+            lead = phrase_first_vowel_ms(phrase)
+            if lead > 30:
+                notes.append(Note("R", "rest", 0.0, lead,
+                                  note_num=cfg.default_note))
+        else:
+            # Rest spans prev vowel end -> next vowel onset (silence plus
+            # the next consonant, which overlaps the rest's tail). Using
+            # the silence span alone makes the next vowel early.
+            gap = (phrase_first_vowel_ms(phrase)
+                   - phrase_last_end_ms(phrases[phrase_no - 1]))
+            if gap <= 0:
+                gap = pauses[pause_idx] if pause_idx < len(pauses) \
+                    else cfg.pause_ms
             pause_idx += 1
             notes.append(Note("R", "rest", notes[-1].start_ms
                               + notes[-1].duration_ms if notes else 0,
-                              max(pause, cfg.min_note_ms),
+                              max(gap, cfg.min_note_ms),
                               note_num=cfg.default_note))
         prev: Mora | None = None
         pending_closure_ms = 0.0
@@ -317,7 +348,7 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                 nxt = (moras[phrase[pos + 1]]
                        if pos + 1 < len(phrase) else None)
                 if nxt is not None and nxt.kind == "CV":
-                    pending_closure_ms += max(c_ms, cfg.min_note_ms)
+                    pending_closure_ms += c_ms
                 else:
                     notes.append(Note(
                         "R", "rest", c_start * 1000,
@@ -363,11 +394,7 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                 if prev is not None and prev.vowel:
                     vc_ms = c_ms + pending_closure_ms
                     pending_closure_ms = 0.0
-                    if vc_ms < cfg.consonant_drop_ms:
-                        warnings.append(
-                            f"子音脱落と判定しVCを省略: {mora.text} "
-                            f"({c_ms:.0f}ms)")
-                    else:
+                    if True:
                         candidates = [f"{p} {mora.consonant}"
                                       for p in _vowel_prefixes(prev.vowel)]
                         oto = vb.find(candidates)
@@ -409,9 +436,9 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                 duration = max(v_ms, cfg.min_note_ms)
                 intensity = 100.0
                 if dropped:
-                    duration, intensity = 15.0, 30.0
+                    intensity = 30.0
                 elif devoiced:
-                    duration, intensity = min(duration, 40.0), 40.0
+                    intensity = 40.0
                 note_num, bend = pitch_for(v_start, v_start + v_ms / 1000,
                                            duration, oto, _velocity_for(oto, c_ms))
                 notes.append(Note(
@@ -425,18 +452,22 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                     [f"エイリアスがありません: {candidates}"]))
             prev = mora
 
-        # Phrase-final ending sample, only if the voicebank has it.
+        # Ending sample only at the very end, sized to the teacher's
+        # actual tail; a fixed addition stretches the total length.
         last = moras[phrase[-1]]
-        if last.vowel:
+        tail_ms = (total_duration_s * 1000 - phrase_last_end_ms(phrase)
+                   if total_duration_s else 0.0)
+        if phrase_no == len(phrases) - 1 and last.vowel \
+                and tail_ms >= 30:
             oto = vb.find([f"{p} R"
                            for p in _vowel_prefixes(last.vowel)])
             if oto:
                 end_ms = notes[-1].start_ms + notes[-1].duration_ms
+                end_dur = min(tail_ms, 300.0)
                 note_num, bend = pitch_for(end_ms / 1000,
-                                           end_ms / 1000
-                                           + cfg.end_note_ms / 1000,
-                                           cfg.end_note_ms, oto)
-                notes.append(Note(oto.alias, "end", end_ms, cfg.end_note_ms,
+                                           end_ms / 1000 + end_dur / 1000,
+                                           end_dur, oto)
+                notes.append(Note(oto.alias, "end", end_ms, end_dur,
                                   note_num, pitchbend=bend, oto=oto,
                                   mora_text=last.text))
     return notes, warnings

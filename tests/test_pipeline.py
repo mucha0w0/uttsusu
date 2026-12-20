@@ -119,14 +119,18 @@ class NotesTest(unittest.TestCase):
                 F0Track.from_list(ALIGNMENT["f0"]), vb, NoteConfig())
             # Final u is devoicing-candidate, 20ms, unvoiced -> dropped:
             # CV omitted, its interval goes to the VC note, no ending.
-            self.assertEqual([n.alias for n in notes], ["- で", "e s"])
-            self.assertEqual([n.kind for n in notes], ["CV", "VC"])
-            self.assertAlmostEqual(notes[0].duration_ms, 120)  # vowel span
-            self.assertAlmostEqual(notes[1].duration_ms, 100)  # 80 + 20
-            self.assertTrue(notes[1].dropped)
-            self.assertTrue(all(n.oto for n in notes))
+            # Leading rest up to first vowel onset (60ms), then notes.
+            self.assertEqual([n.alias for n in notes],
+                             ["R", "- で", "e s"])
+            self.assertEqual([n.kind for n in notes],
+                             ["rest", "CV", "VC"])
+            self.assertAlmostEqual(notes[0].duration_ms, 60)
+            self.assertAlmostEqual(notes[1].duration_ms, 120)  # vowel span
+            self.assertAlmostEqual(notes[2].duration_ms, 100)  # 80 + 20
+            self.assertTrue(notes[2].dropped)
+            self.assertTrue(all(n.oto for n in notes[1:]))
             # 200Hz -> MIDI 55 (G3) approx
-            self.assertEqual(notes[0].note_num, 55)
+            self.assertEqual(notes[1].note_num, 55)
 
 
 FAKE_ENGINE = """#!/usr/bin/env python3
@@ -213,7 +217,7 @@ class EndToEndTest(unittest.TestCase):
             notes = json.loads((work / "notes.json").read_text(
                 encoding="utf-8"))
             self.assertEqual([n["alias"] for n in notes["notes"]],
-                             ["- で", "e s"])
+                             ["R", "- で", "e s"])
             commands = (work / "commands.txt").read_text(encoding="utf-8")
             self.assertIn("resampler.py", commands)
             self.assertIn("wavtool.py", commands)

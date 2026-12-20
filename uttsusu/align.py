@@ -132,3 +132,77 @@ class EngineAligner:
             if msg.get("type") == want:
                 return msg
             # progress etc. are ignored
+
+
+def _read_mono(path: str | Path) -> tuple[list[float], int]:
+    import struct
+    with wave.open(str(path), "rb") as w:
+        ch, width, rate, n = (w.getnchannels(), w.getsampwidth(),
+                              w.getframerate(), w.getnframes())
+        raw = w.readframes(n)
+    if width == 2:
+        vals = struct.unpack(f"<{len(raw) // 2}h", raw)
+        scale = 32768.0
+    elif width == 4:
+        vals = struct.unpack(f"<{len(raw) // 4}i", raw)
+        scale = 2147483648.0
+    elif width == 1:
+        vals = [v - 128 for v in raw]
+        scale = 128.0
+    else:
+        raise AlignError(f"未対応のWAV形式: sampwidth={width}")
+    if ch > 1:
+        vals = [sum(vals[i:i + ch]) / ch
+                for i in range(0, len(vals) - ch + 1, ch)]
+    return [v / scale for v in vals], rate
+
+
+def refine_silence(wav_path: str | Path, phones: list[dict]) -> list[dict]:
+    """Trim phone intervals at real silence (energy-based).
+
+    Aligner token spans partition the whole file, so a pause after 、/。
+    gets absorbed into the neighbouring vowel interval and the vowel
+    renders stretched over the silence. Detect silence runs from the
+    teacher waveform, truncate intervals there, and insert rest spans.
+    Internal runs need >=120ms so plosive closures are not pauses.
+    """
+    import math
+    samples, rate = _read_mono(wav_path)
+    frame = max(1, int(rate * 0.005))
+    rms = []
+    for i in range(0, len(samples), frame):
+        seg = samples[i:i + frame]
+        rms.append(math.sqrt(sum(v * v for v in seg) / len(seg))
+                   if seg else 0.0)
+    if not rms:
+        return phones
+    peak = max(rms) or 1.0
+    threshold = peak * 10 ** (-42 / 20)
+    runs = []
+    start = None
+    for i, v in enumerate(rms + [1.0]):
+        if v < threshold and start is None:
+            start = i
+        elif v >= threshold and start is not None:
+            runs.append((start * 0.005, i * 0.005))
+            start = None
+    total = len(samples) / rate
+    silences = [(s, e) for s, e in runs
+                if e - s >= 0.12 or s <= 0.01 or e >= total - 0.01]
+    if not silences:
+        return phones
+    out = []
+    for p in phones:
+        if p.get("role") == "rest":
+            continue
+        p = dict(p)
+        for s, e in silences:
+            if p["start"] < s < p["end"]:
+                p["end"] = s
+            elif s <= p["start"] < e:
+                p["start"] = e
+        if p["end"] > p["start"]:
+            out.append(p)
+    for s, e in silences:
+        out.append({"phone": "sil", "role": "rest", "start": s, "end": e})
+    return sorted(out, key=lambda p: p["start"])
