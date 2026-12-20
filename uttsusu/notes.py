@@ -226,27 +226,39 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                 ) -> tuple[list[Note], list[str]]:
     cfg = config or NoteConfig()
     per_mora, pauses, warnings = _match_intervals(moras, phones)
-    f0 = f0.smoothed()
+    f0 = f0.smoothed(11)
     interp = f0.interpolated()
     notes: list[Note] = []
     pause_idx = 0
+    # One base note for the whole utterance: per-note quantization of a
+    # speech F0 contour makes every CV/VC segment jump pitch (ケロケロ).
+    all_hz = [hz for _, hz in f0.points if hz > 0]
+    base_note = (max(24, min(96, int(round(hz_to_midi(
+        sorted(all_hz)[len(all_hz) // 2])))))
+        if all_hz else cfg.default_note)
 
-    def pitch_for(start_s: float, end_s: float, duration_ms: float):
-        median = f0.median_hz(start_s, end_s)
-        if median is None and interp:
-            median = f0.hz_at((start_s + end_s) / 2, interp)
-        if median is None:
+    def pitch_for(start_s: float, end_s: float, duration_ms: float,
+                  oto: OtoEntry | None = None, velocity: float = 100.0):
+        if not interp:
             return cfg.default_note + cfg.transpose, "AA"
-        note_num = int(round(hz_to_midi(median))) + cfg.transpose
-        note_num = max(24, min(96, note_num))
+        note_num = base_note + cfg.transpose
         # Pitchbend points: 96 per quarter note at the render tempo.
+        # The resampler applies the curve from the sample start, so cover
+        # the preutterance portion before the note boundary too, plus the
+        # render tail (render.py requests duration + preutterance + 50ms).
         step_ms = 60000 / cfg.tempo / 96
-        count = max(1, int(duration_ms / step_ms))
-        ref = midi_to_hz(note_num - cfg.transpose)
+        # Bend timeline starts at note start - preutterance - STP; the
+        # preutterance here is velocity-scaled (before 食い込み補正).
+        pre_ms = (oto.preutterance * 2 ** (1 - velocity / 100)
+                  if oto else 0.0)
+        count = max(1, int((duration_ms + pre_ms + 50) / step_ms))
+        ref = midi_to_hz(base_note)
         cents = []
         for i in range(count):
-            hz = f0.hz_at(start_s + i * step_ms / 1000, interp)
-            cents.append(int(round(cents_between(hz, ref))) if hz else 0)
+            hz = f0.hz_at(start_s - pre_ms / 1000 + i * step_ms / 1000,
+                          interp)
+            cents.append(max(-1500, min(1500, int(round(
+                cents_between(hz, ref))))) if hz else 0)
         return note_num, encode_pitchbend(cents)
 
     # Split into phrases at rest moras.
@@ -285,9 +297,10 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                 oto = vb.find(candidates)
                 duration = max(c_ms, cfg.min_note_ms)
                 note_num, bend = pitch_for(c_start, c_start + duration / 1000,
-                                           duration)
+                                           duration, oto, _velocity_for(oto, c_ms))
                 notes.append(Note(oto.alias if oto else candidates[0], "VC",
                                   c_start * 1000, duration, note_num,
+                                  velocity=_velocity_for(oto, c_ms),
                                   pitchbend=bend, oto=oto,
                                   mora_text=mora.text,
                                   warnings=[] if oto else
@@ -300,7 +313,7 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                 oto = vb.find(candidates)
                 duration = max(v_ms, cfg.min_note_ms)
                 note_num, bend = pitch_for(v_start, v_start + v_ms / 1000,
-                                           duration)
+                                           duration, oto, _velocity_for(oto, c_ms))
                 notes.append(Note(
                     oto.alias if oto else candidates[0], "CV",
                     v_start * 1000, duration, note_num,
@@ -314,7 +327,7 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                 oto = vb.find(candidates)
                 duration = max(v_ms, cfg.min_note_ms)
                 note_num, bend = pitch_for(v_start, v_start + v_ms / 1000,
-                                           duration)
+                                           duration, oto, _velocity_for(oto, c_ms))
                 notes.append(Note(
                     oto.alias if oto else candidates[0], "VV",
                     v_start * 1000, duration, note_num, pitchbend=bend,
@@ -330,8 +343,7 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                     else:
                         candidates = [f"{prev.vowel} {mora.consonant}"]
                         oto = vb.find(candidates)
-                        note_num, bend = pitch_for(
-                            c_start, c_start + c_ms / 1000, c_ms)
+                        note_num, bend = pitch_for(c_start, c_start + c_ms / 1000, c_ms, oto)
                         notes.append(Note(
                             oto.alias if oto else candidates[0], "VC",
                             c_start * 1000, c_ms, note_num, pitchbend=bend,
@@ -347,7 +359,7 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                          or voiced < cfg.voiced_ratio_min))
                 duration = max(v_ms, cfg.min_note_ms)
                 note_num, bend = pitch_for(v_start, v_start + v_ms / 1000,
-                                           duration)
+                                           duration, oto, _velocity_for(oto, c_ms))
                 notes.append(Note(
                     oto.alias if oto else candidates[0], "CV",
                     v_start * 1000, duration, note_num,
@@ -368,7 +380,7 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                 note_num, bend = pitch_for(end_ms / 1000,
                                            end_ms / 1000
                                            + cfg.end_note_ms / 1000,
-                                           cfg.end_note_ms)
+                                           cfg.end_note_ms, oto)
                 notes.append(Note(oto.alias, "end", end_ms, cfg.end_note_ms,
                                   note_num, pitchbend=bend, oto=oto,
                                   mora_text=last.text))

@@ -9,6 +9,7 @@ Argument order follows the classic UTAU protocol:
 from __future__ import annotations
 
 import hashlib
+import math
 import shlex
 import subprocess
 import wave
@@ -31,14 +32,79 @@ def _fmt(value: float) -> str:
     return f"{value:.1f}".rstrip("0").rstrip(".") or "0"
 
 
+def _layout(notes: list[Note]) -> list[dict]:
+    """UTAU host timing math (velocity scaling + 食い込み補正), following
+    OpenUtau's UPhoneme.ValidateOverlap / ResamplerItem / ExeWavtool.
+
+    Per note: scaled/corrected preutterance & overlap, STP (skipOver),
+    durCorrection for the wavtool length string, envelope points.
+    """
+    layout = []
+    for i, note in enumerate(notes):
+        if note.kind == "rest" or note.oto is None:
+            layout.append({"pre": 0.0, "overlap": 0.0, "stp": 0.0,
+                           "dur_correction": 0.0, "envelope": None})
+            continue
+        stretch = 2 ** (1 - note.velocity / 100)
+        auto_pre = note.oto.preutterance * stretch
+        auto_ovl = note.oto.overlap * stretch
+        pre, ovl = auto_pre, auto_ovl
+        prev = notes[i - 1] if i > 0 else None
+        if prev is not None and prev.kind != "rest":
+            prev_dur = prev.duration_ms
+            max_pre = auto_pre
+            if auto_ovl > 0 and auto_pre - auto_ovl > prev_dur * 0.5:
+                max_pre = prev_dur * 0.5 / (auto_pre - auto_ovl) * auto_pre
+            max_pre = min(max_pre, prev_dur)
+            prev_pre = layout[i - 1]["pre"]
+            if prev_pre < 5:
+                max_pre = min(max_pre, prev_dur + prev_pre - 5)
+            if auto_pre > max_pre:
+                ratio = max_pre / auto_pre if auto_pre > 0 else 0.0
+                pre = max_pre
+                ovl = auto_ovl * ratio
+            if prev_dur - pre < 5:
+                ovl = max(ovl, 5 - (prev_dur - pre))
+        layout.append({"pre": max(0.0, pre), "overlap": ovl,
+                       "stp": auto_pre - max(0.0, pre),
+                       "dur_correction": 0.0, "envelope": None})
+    for i, note in enumerate(notes):
+        if note.kind == "rest" or note.oto is None:
+            continue
+        nxt = notes[i + 1] if i + 1 < len(notes) else None
+        adjacent = nxt is not None and nxt.kind != "rest"
+        tail_intrude = (max(layout[i + 1]["pre"],
+                            layout[i + 1]["pre"] - layout[i + 1]["overlap"])
+                        if adjacent else 0.0)
+        tail_overlap = max(layout[i + 1]["overlap"], 0.0) if adjacent else 0.0
+        layout[i]["dur_correction"] = (layout[i]["pre"] - tail_intrude
+                                       + tail_overlap)
+        # Envelope (OpenUtau ValidateEnvelope + ExeWavtool.GetEnvelope):
+        # fade-in = overlap when crossfading, fade-out = next overlap.
+        pre, ovl = layout[i]["pre"], layout[i]["overlap"]
+        fade_in = ovl if (i > 0 and notes[i - 1].kind != "rest"
+                          and ovl > 0) else 5.0
+        fade_out = tail_overlap if tail_overlap > 0 else 35.0
+        p0 = -pre
+        p1 = max(p0 + 5, p0 + fade_in)
+        p2 = max(0.0, p1)
+        p4 = note.duration_ms - tail_intrude + tail_overlap
+        p3 = max(p2, p4 - fade_out)
+        layout[i]["envelope"] = [
+            "0", _fmt(p1 - p0), _fmt(p4 - p3), "0", "100", "100", "0",
+            _fmt(ovl), "0", _fmt(p2 - p1), "100"]
+    return layout
+
+
 def build_commands(notes: list[Note], vb: Voicebank, resampler: str,
                    wavtool: str, out_wav: str | Path,
                    cache_dir: str | Path,
                    config: NoteConfig | None = None) -> list[list[str]]:
     cfg = config or NoteConfig()
     cache_dir = Path(cache_dir)
+    layout = _layout(notes)
     commands: list[list[str]] = []
-    for note in notes:
+    for note, lay in zip(notes, layout):
         ticks = note.duration_ms * cfg.tempo * 480 / 60000
         if note.kind == "rest":
             silence = vb.root / "R.wav"
@@ -54,7 +120,11 @@ def build_commands(notes: list[Note], vb: Voicebank, resampler: str,
                 f"エイリアス「{note.alias}」が音源にありません。"
                 "notes.jsonのwarningsを確認してください")
         oto = note.oto
-        length_req = int(note.duration_ms + oto.preutterance + 50)
+        # length_require: duration + durCorrection + STP, at least the
+        # fixed (consonant) length, rounded up to a 50ms grid.
+        length_req = note.duration_ms + lay["dur_correction"] + lay["stp"]
+        length_req = max(length_req, oto.consonant)
+        length_req = int(math.ceil(length_req / 50 + 0.5) * 50)
         key = hashlib.sha1("|".join([
             str(oto.wav_path), note.alias, str(note.note_num),
             _fmt(note.velocity), cfg.flags, _fmt(oto.offset),
@@ -69,11 +139,11 @@ def build_commands(notes: list[Note], vb: Voicebank, resampler: str,
             _fmt(oto.consonant), _fmt(oto.cutoff), _fmt(note.intensity),
             _fmt(cfg.modulation), f"!{cfg.tempo:g}", note.pitchbend,
         ])
+        dur = (f"{ticks:.0f}@{cfg.tempo:g}"
+               f"{lay['dur_correction']:+.1f}".rstrip("0").rstrip("."))
         commands.append([
-            wavtool, str(out_wav), str(cache), "0",
-            f"{ticks:.0f}@{cfg.tempo:g}+{_fmt(oto.preutterance)}",
-            "0", "5", "35", "0", "100", "100", "0",
-            _fmt(oto.overlap), "0", "0", "100",
+            wavtool, str(out_wav), str(cache), _fmt(lay["stp"]),
+            dur, *lay["envelope"],
         ])
     return commands
 

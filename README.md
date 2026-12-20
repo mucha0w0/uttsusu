@@ -38,7 +38,7 @@ CVVCの原音設定では先行発声がC/V・V/C境界にあるため、ノー�
 ```powershell
 git clone https://github.com/mucha0w0/uttsusu.git
 cd uttsusu
-python -m unittest discover -s tests   # 動作確認（16件OKになればよい）
+python -m unittest discover -s tests   # 動作確認（19件OKになればよい）
 pip install praat-parselmouth          # F0推定（--praat）に必要
 ```
 
@@ -207,8 +207,10 @@ python3 -m unittest discover -s tests -v
 - CVVCエイリアス体系の揺れは、代表的な表記
   （`- か` / `か` / `a k` / `a い` / `a R` / `R`）のみ対応。
   見つからないエイリアスは警告してエラーにする
-- resamplerの `length` やwavtoolのエンベロープは初期値。
-  実機（実resampler/wavtool）での音出し確認がまだ
+- resampler/wavtoolへの引数はUTAU本体・OpenUtauの計算
+  （velocityによる先行発声・オーバーラップ伸縮、食い込み補正とSTP、
+  durCorrection、length_requireの50ms丸め、エンベロープ）に合わせてある。
+  ピッチは全ノート共通の基準音＋ピッチベンドで、F0は強めに平滑化する
 - 多音階（prefix.map）未対応
 
 ## ライセンス注意
