@@ -88,32 +88,20 @@ def _layout(notes: list[Note]) -> list[dict]:
         tail_overlap = max(layout[i + 1]["overlap"], 0.0) if adjacent else 0.0
         layout[i]["dur_correction"] = (layout[i]["pre"] - tail_intrude
                                        + tail_overlap)
-        # Envelope: crossfade centred on the note boundary (+-15ms), so
-        # the perceived phoneme transition midpoint is the boundary
-        # itself. The oto overlap (often preutterance/2, 50-75ms in
-        # VCV-derived banks) would otherwise finish the fade well
-        # before the boundary and shift perceived onsets early.
+        # Envelope (OpenUtau ValidateEnvelope + ExeWavtool.GetEnvelope):
+        # fade-in = overlap when crossfading, fade-out = next overlap,
+        # both capped at 30ms for speech-rate notes.
         pre, ovl = layout[i]["pre"], layout[i]["overlap"]
-        prev_adjacent = i > 0 and notes[i - 1].kind != "rest"
+        fade_in = min(ovl, 30.0) if (i > 0 and notes[i - 1].kind != "rest"
+                          and ovl > 0) else 5.0
+        fade_out = min(tail_overlap, 30.0) if tail_overlap > 0 else 10.0
         p0 = -pre
-        if prev_adjacent:
-            p1 = max(p0, -15.0)
-            p2 = 15.0
-            v2 = "0"
-        else:
-            p1 = p0 + 5.0
-            p2 = p1
-            v2 = "100"
+        p1 = max(p0 + 5, p0 + fade_in)
+        p2 = max(0.0, p1)
         p4 = note.duration_ms - tail_intrude + tail_overlap
-        if adjacent:
-            p3 = note.duration_ms - 15.0
-            p4 = max(p4, note.duration_ms + 15.0)
-        else:
-            p3 = p4 - 10.0
-        p1 = min(p1, p2)
-        p3 = max(p2, min(p3, p4))
+        p3 = max(p2, p4 - fade_out)
         layout[i]["envelope"] = [
-            "0", _fmt(p1 - p0), _fmt(p4 - p3), "0", v2, "100", "0",
+            "0", _fmt(p1 - p0), _fmt(p4 - p3), "0", "100", "100", "0",
             _fmt(ovl), "0", _fmt(p2 - p1), "100"]
     return layout
 

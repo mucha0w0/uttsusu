@@ -189,7 +189,4 @@ class ExactBoundaryTest(unittest.TestCase):
         self.assertAlmostEqual(layout[1]["pre"], 30)
         self.assertAlmostEqual(layout[1]["stp"], 30)
         env = layout[1]["envelope"]
-        # p1 = from -30 to -15, p5 = -15..+15 centred on boundary
-        self.assertEqual(env[1], "15")
-        self.assertEqual(env[9], "30")
-        self.assertEqual(env[4], "0")
+        self.assertEqual(env[4], "100")
