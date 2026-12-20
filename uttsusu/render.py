@@ -143,6 +143,7 @@ def build_commands(notes: list[Note], vb: Voicebank, resampler: str,
         length_req = max(length_req, oto.consonant)
         length_req = int(math.ceil(length_req / 50 + 0.5) * 50)
         key = hashlib.sha1("|".join([
+            "v3",
             str(oto.wav_path), note.alias, str(note.note_num),
             _fmt(note.velocity), cfg.flags, _fmt(oto.offset),
             str(length_req), _fmt(oto.consonant), _fmt(oto.cutoff),
@@ -190,6 +191,10 @@ def execute(commands: list[list[str]], cache_dir: str | Path,
     _ensure_silence(cache_dir)
     if Path(out_wav).exists():
         Path(out_wav).unlink()  # wavtool appends; start clean
+    for suffix in (".whd", ".dat"):
+        stale = Path(str(out_wav) + suffix)
+        if stale.exists():
+            stale.unlink()  # stale parts would be concatenated in
     for cmd in commands:
         # Resampler calls write a cache file as argv[2]; skip if present.
         is_resampler = len(cmd) == 13 and cmd[2].startswith(str(cache_dir))
