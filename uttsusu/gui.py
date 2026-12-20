@@ -105,6 +105,163 @@ def validate(s: dict) -> list[str]:
     return missing
 
 
+def load_timeline(work_dir: str) -> dict:
+    """notes.json + alignment.json from a finished run."""
+    work = Path(work_dir or "work")
+    notes_data = json.loads((work / "notes.json").read_text(
+        encoding="utf-8"))
+    alignment = {"phones": [], "f0": []}
+    try:
+        alignment = json.loads((work / "alignment.json").read_text(
+            encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    return {"notes": notes_data.get("notes", []),
+            "warnings": notes_data.get("warnings", []),
+            "phones": alignment.get("phones", []),
+            "f0": alignment.get("f0", [])}
+
+
+_KIND_COLORS = {"CV": "#4a90d9", "VC": "#e8913a", "VV": "#58b368",
+                "end": "#9b7ed9", "rest": "#cccccc"}
+
+
+def show_timeline(root, work_dir: str) -> None:
+    """Visual confirmation: teacher phones, notes, preutterance reach,
+    crossfade zones and the F0 curve on one time axis."""
+    import math
+    import tkinter as tk
+    from tkinter import ttk
+    try:
+        data = load_timeline(work_dir)
+    except (OSError, ValueError) as exc:
+        from tkinter import messagebox
+        messagebox.showerror("タイムライン",
+                             f"notes.jsonが読めません: {exc}")
+        return
+    notes, phones, f0 = data["notes"], data["phones"], data["f0"]
+    total_ms = max([n["start_ms"] + n["duration_ms"] for n in notes]
+                   + [p["end"] * 1000 for p in phones] + [1000])
+    win = tk.Toplevel(root)
+    win.title("タイムライン確認")
+    win.geometry("1100x460")
+    scale = tk.DoubleVar(value=0.35)  # px per ms
+    info = ttk.Label(win, text="ノートをクリックすると詳細表示。"
+                     "薄い部分=先行発声の食い込み、境界の縦線=音素境界、"
+                     "下段=教師F0")
+    info.pack(anchor="w", padx=6, pady=2)
+    bar = ttk.Frame(win)
+    bar.pack(fill="x", padx=6)
+    ttk.Label(bar, text="拡大").pack(side="left")
+    ttk.Scale(bar, from_=0.08, to=1.2, variable=scale,
+              command=lambda _v: draw()).pack(side="left", fill="x",
+                                              expand=True)
+    frame = ttk.Frame(win)
+    frame.pack(fill="both", expand=True)
+    canvas = tk.Canvas(frame, bg="white")
+    hscroll = ttk.Scrollbar(frame, orient="horizontal",
+                            command=canvas.xview)
+    canvas.configure(xscrollcommand=hscroll.set)
+    canvas.pack(fill="both", expand=True)
+    hscroll.pack(fill="x")
+    detail = ttk.Label(win, text="", wraplength=1080, justify="left")
+    detail.pack(anchor="w", padx=6, pady=4)
+    note_items: dict[int, dict] = {}
+
+    def draw() -> None:
+        canvas.delete("all")
+        note_items.clear()
+        px = scale.get()
+        width = int(total_ms * px) + 80
+        canvas.configure(scrollregion=(0, 0, width, 380))
+        def x(ms: float) -> float:
+            return 40 + ms * px
+        # time ruler
+        step = 100 if px > 0.2 else 500
+        for ms in range(0, int(total_ms) + step, step):
+            canvas.create_line(x(ms), 18, x(ms), 330, fill="#eeeeee")
+            canvas.create_text(x(ms), 10, text=f"{ms}ms",
+                               font=("", 8), fill="#888888")
+        # teacher phones
+        canvas.create_text(4, 42, text="教師", anchor="w", font=("", 9))
+        for p in phones:
+            x0, x1 = x(p["start"] * 1000), x(p["end"] * 1000)
+            vowel = p["phone"] in "aiueoN"
+            canvas.create_rectangle(
+                x0, 26, x1, 58,
+                fill="#ffe9c9" if vowel else "#d9e8f5",
+                outline="#999999")
+            if x1 - x0 > 14:
+                canvas.create_text((x0 + x1) / 2, 42, text=p["phone"],
+                                   font=("", 9))
+        # notes with preutterance reach
+        canvas.create_text(4, 108, text="ノート", anchor="w",
+                           font=("", 9))
+        for n in notes:
+            x0, x1 = x(n["start_ms"]), x(n["start_ms"]
+                                          + n["duration_ms"])
+            color = _KIND_COLORS.get(n["kind"], "#aaaaaa")
+            pre = n.get("target_pre_ms") or 0
+            if pre > 0 and n["kind"] != "rest":
+                canvas.create_rectangle(x(n["start_ms"] - pre), 84,
+                                        x0, 132, fill=color,
+                                        stipple="gray25",
+                                        outline=color)
+            item = canvas.create_rectangle(x0, 84, x1, 132,
+                                           fill=color, outline="#555555")
+            note_items[item] = n
+            canvas.create_line(x0, 76, x0, 140, fill="#cc0000",
+                               width=1)
+            label = n["alias"]
+            if n.get("dropped"):
+                label += " (脱落)"
+            elif n.get("devoiced"):
+                label += " (無声化)"
+            if x1 - x0 > 22:
+                canvas.create_text((x0 + x1) / 2, 100, text=label,
+                                   font=("", 9), fill="white")
+                canvas.create_text((x0 + x1) / 2, 118,
+                                   text=f"{n['duration_ms']:.0f}ms",
+                                   font=("", 8), fill="white")
+        # F0 curve (log scale 60..600Hz)
+        canvas.create_text(4, 250, text="F0", anchor="w", font=("", 9))
+        canvas.create_rectangle(x(0), 160, x(total_ms), 330,
+                               outline="#dddddd")
+        pts = []
+        for t, hz in f0:
+            if hz and hz > 0:
+                frac = ((math.log(hz) - math.log(60))
+                        / (math.log(600) - math.log(60)))
+                pts += [x(t * 1000), 330 - frac * 170]
+        if len(pts) >= 4:
+            canvas.create_line(*pts, fill="#cc6600", width=1)
+        for hz in (100, 200, 400):
+            frac = ((math.log(hz) - math.log(60))
+                    / (math.log(600) - math.log(60)))
+            y = 330 - frac * 170
+            canvas.create_text(36, y, text=str(hz), anchor="e",
+                               font=("", 8), fill="#888888")
+
+    def on_click(event) -> None:
+        item = canvas.find_closest(canvas.canvasx(event.x),
+                                   canvas.canvasy(event.y))
+        if item and item[0] in note_items:
+            n = note_items[item[0]]
+            oto = n.get("oto") or {}
+            detail.configure(text=(
+                f"{n['alias']} [{n['kind']}] 開始{n['start_ms']:.0f}ms "
+                f"長さ{n['duration_ms']:.0f}ms "
+                f"目標先行発声{n.get('target_pre_ms', 0):.0f}ms "
+                f"Velocity{n['velocity']:.0f} "
+                f"Intensity{n['intensity']:.0f} "
+                f"oto先行{oto.get('preutterance', '-')} "
+                f"オーバーラップ{oto.get('overlap', '-')} "
+                f"固定{oto.get('consonant', '-')} "
+                + " ".join(n.get("warnings", []))))
+    canvas.bind("<Button-1>", on_click)
+    draw()
+
+
 def launch() -> int:
     import contextlib
     import queue
@@ -241,8 +398,14 @@ def launch() -> int:
     row += 1
 
     run_button = ttk.Button(main, text="実行")
-    run_button.grid(row=row, column=0, columnspan=3, sticky="ew",
+    run_button.grid(row=row, column=0, columnspan=2, sticky="ew",
                     pady=(12, 4))
+    timeline_button = ttk.Button(
+        main, text="タイムライン表示",
+        command=lambda: show_timeline(
+            root, vars_["work_dir"].get().strip() or "work"))
+    timeline_button.grid(row=row, column=2, sticky="ew",
+                         pady=(12, 4), padx=(6, 0))
     row += 1
     status = ttk.Label(main, text="待機中")
     status.grid(row=row, column=0, columnspan=3, sticky="w")
@@ -316,6 +479,7 @@ def launch() -> int:
         def finish_run(code: int, data: dict) -> None:
             if code == 0 and not data["dry_run"]:
                 log(f"完了: {data['out']}")
+                show_timeline(root, data["work_dir"])
             status.configure(text="待機中" if code == 0 else "エラーで終了")
             run_button.configure(state="normal")
 
