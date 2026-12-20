@@ -163,8 +163,14 @@ with open(sys.argv[1], "ab") as f:
 
 
 def make_exe(path: Path, source: str) -> str:
-    path.write_text(source)
+    path.write_text(source, encoding="utf-8")
     os.chmod(path, 0o755)
+    if os.name == "nt":
+        # Windows cannot exec a .py directly; wrap it in a .bat
+        bat = Path(str(path) + ".bat")
+        bat.write_text(f'@"{sys.executable}" "%~dp0{path.name}" %*\r\n',
+                       encoding="utf-8")
+        return str(bat)
     return str(path)
 
 
@@ -172,10 +178,11 @@ class EndToEndTest(unittest.TestCase):
     def test_engine_aligner(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            engine = make_exe(root / "engine.py", FAKE_ENGINE)
+            make_exe(root / "engine.py", FAKE_ENGINE)
             wav = root / "teacher.wav"
             write_wav(wav, sec=0.3)
-            aligner = EngineAligner(command=[sys.executable, engine])
+            aligner = EngineAligner(
+                command=[sys.executable, str(root / "engine.py")])
             result = aligner.align(wav, moras_from_query(QUERY))
             self.assertEqual([p["phone"] for p in result["phones"]],
                              ["d", "e", "s", "u"])
@@ -187,9 +194,10 @@ class EndToEndTest(unittest.TestCase):
             teacher = root / "teacher.wav"
             write_wav(teacher, sec=0.3)
             query = root / "query.json"
-            query.write_text(json.dumps(QUERY, ensure_ascii=False))
+            query.write_text(json.dumps(QUERY, ensure_ascii=False),
+                             encoding="utf-8")
             alignment = root / "alignment.json"
-            alignment.write_text(json.dumps(ALIGNMENT))
+            alignment.write_text(json.dumps(ALIGNMENT), encoding="utf-8")
             resampler = make_exe(root / "resampler.py", FAKE_RESAMPLER)
             wavtool = make_exe(root / "wavtool.py", FAKE_WAVTOOL)
             out = root / "out.wav"
@@ -202,10 +210,11 @@ class EndToEndTest(unittest.TestCase):
                        "--out", str(out), "--work-dir", str(work)])
             self.assertEqual(rc, 0)
             self.assertTrue(out.exists() and out.stat().st_size > 0)
-            notes = json.loads((work / "notes.json").read_text())
+            notes = json.loads((work / "notes.json").read_text(
+                encoding="utf-8"))
             self.assertEqual([n["alias"] for n in notes["notes"]],
                              ["- で", "e s"])
-            commands = (work / "commands.txt").read_text()
+            commands = (work / "commands.txt").read_text(encoding="utf-8")
             self.assertIn("resampler.py", commands)
             self.assertIn("wavtool.py", commands)
             # dry-run also works without executing
@@ -225,7 +234,7 @@ class EndToEndTest(unittest.TestCase):
                 {"start": 0, "end": 0.1, "label": "無音", "token": ""},
                 {"start": 0.1, "end": 0.2, "label": "k", "token": "か"},
                 {"start": 0.2, "end": 0.4, "label": "a", "token": "か"},
-            ]}))
+            ]}, ensure_ascii=False), encoding="utf-8")
             result = load_alignment_json(path)
             self.assertEqual([p["role"] for p in result["phones"]],
                              ["rest", "C", "V"])
