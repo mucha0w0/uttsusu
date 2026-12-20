@@ -15,7 +15,9 @@ class Mora:
     kind: str                 # V / CV / N / Q / rest
     phrase: int = 0
     devoiced: bool = False            # query already marks it devoiced
-    devoicing_candidate: bool = False  # i/u in a devoicing environment
+    devoicing_candidate: bool = False  # score >= 0.4
+    accent_nucleus: bool = False
+    devoicing_score: float = 0.0      # rule-based prior, 0..1
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -38,7 +40,8 @@ def moras_from_query(query: dict) -> list[Mora]:
     """
     moras: list[Mora] = []
     for phrase_idx, phrase in enumerate(query.get("accent_phrases", [])):
-        for m in phrase.get("moras", []):
+        accent = phrase.get("accent") or 0
+        for mora_pos, m in enumerate(phrase.get("moras", [])):
             # Query mora text is katakana; oto.ini aliases are usually
             # hiragana, so normalize (keeping the long-vowel mark).
             text = "".join(
@@ -62,7 +65,8 @@ def moras_from_query(query: dict) -> list[Mora]:
             if kind == "Q":
                 consonant, vowel = "cl", None
             moras.append(Mora(text, consonant, vowel, kind,
-                              phrase_idx, devoiced))
+                              phrase_idx, devoiced,
+                              accent_nucleus=(accent == mora_pos + 1)))
         if phrase.get("pause_mora"):
             moras.append(Mora("", None, None, "rest", phrase_idx))
     _mark_devoicing_candidates(moras)
@@ -70,13 +74,47 @@ def moras_from_query(query: dict) -> list[Mora]:
 
 
 def _mark_devoicing_candidates(moras: list[Mora]) -> None:
-    """i/u between voiceless consonants, or after one at a phrase end."""
+    """Rule-based devoicing prior from Japanese phonology.
+
+    High vowels i/u after a voiceless consonant devoice when the next
+    sound is voiceless or a pause, unless the mora carries the accent
+    nucleus; consecutive devoicing is suppressed. a/o devoice only in
+    the かか/ここ/はか type repetition. The query's own devoiced mark
+    (OpenJTalk frontend) is strong evidence. Acoustic analysis then
+    confirms or overrides this prior in notes.build_notes.
+    """
+    prev_score = 0.0
     for i, mora in enumerate(moras):
-        if mora.vowel not in ("i", "u") or mora.consonant not in VOICELESS:
-            continue
         nxt = moras[i + 1] if i + 1 < len(moras) else None
-        if nxt is None or nxt.kind == "rest" or nxt.consonant in VOICELESS:
-            mora.devoicing_candidate = True
+        score = 0.0
+        if mora.consonant in VOICELESS and mora.vowel in ("i", "u"):
+            score = 0.35
+            if nxt is None or nxt.kind == "rest":
+                score += 0.30
+            elif nxt.kind == "Q":
+                score += 0.30
+            elif nxt.consonant in VOICELESS:
+                score += 0.35
+            elif nxt.consonant:
+                score -= 0.25
+            else:
+                score -= 0.20
+            if mora.consonant in ("s", "sh", "h", "f", "ch", "ts"):
+                score += 0.05
+            if mora.accent_nucleus:
+                # Phrase-initial nucleus still devoices often (試験 etc.)
+                score -= 0.10 if i == 0 or moras[i - 1].kind == "rest" \
+                    else 0.30
+            if prev_score >= 0.7:
+                score -= 0.20
+        elif (mora.consonant in ("k", "h") and mora.vowel in ("a", "o")
+              and nxt is not None and nxt.consonant == mora.consonant):
+            score = 0.45
+        if mora.devoiced:
+            score += 0.35
+        mora.devoicing_score = max(0.0, min(1.0, score))
+        mora.devoicing_candidate = mora.devoicing_score >= 0.4
+        prev_score = mora.devoicing_score
 
 
 # --- kana fallback -------------------------------------------------------

@@ -150,3 +150,27 @@ class SilenceRefineTest(unittest.TestCase):
             self.assertTrue(any(abs(r["start"] - 0.4) < 0.02
                                 and abs(r["end"] - 0.7) < 0.02
                                 for r in rests))
+
+
+class DevoicingScoreTest(unittest.TestCase):
+    def test_rule_prior(self):
+        from uttsusu.phonemes import moras_from_query
+        def q(moras, accent=0):
+            return {"accent_phrases": [{"moras": moras, "accent": accent,
+                                        "pause_mora": None}]}
+        # です: final su after voiceless, phrase end -> high
+        m = moras_from_query(q([
+            {"text": "デ", "consonant": "d", "vowel": "e"},
+            {"text": "ス", "consonant": "s", "vowel": "u"}], accent=1))
+        self.assertGreaterEqual(m[1].devoicing_score, 0.65)
+        # きく with accent on く: き devoices, く does not
+        m = moras_from_query(q([
+            {"text": "キ", "consonant": "k", "vowel": "i"},
+            {"text": "ク", "consonant": "k", "vowel": "u"}], accent=2))
+        self.assertGreaterEqual(m[0].devoicing_score, 0.65)
+        self.assertLess(m[1].devoicing_score, 0.4)
+        # すぎ: u before voiced g -> low
+        m = moras_from_query(q([
+            {"text": "ス", "consonant": "s", "vowel": "u"},
+            {"text": "ギ", "consonant": "g", "vowel": "i"}], accent=1))
+        self.assertLess(m[0].devoicing_score, 0.4)

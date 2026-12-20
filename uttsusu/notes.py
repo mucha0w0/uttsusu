@@ -443,22 +443,26 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                 # alone under-detects. Combine the devoicing environment
                 # with actual voicing: candidate + mostly unvoiced means
                 # the vowel is not really there, whatever its interval.
-                candidate = mora.devoiced or mora.devoicing_candidate
-                if rel_db is None:
-                    dropped = candidate and voiced < cfg.voiced_ratio_min \
-                        and v_ms < 90
+                score = mora.devoicing_score
+                candidate = score >= 0.4
+                # Rule prior x acoustic evidence. A high prior drops
+                # unless the vowel is clearly voiced and loud; a mid
+                # prior needs acoustic support; a low prior never drops
+                # (analysis alone was producing false positives).
+                loud_voiced = voiced > 0.6 and (rel_db is None
+                                                or rel_db > -6)
+                if score >= 0.75:
+                    dropped = not loud_voiced
+                elif score >= 0.5:
+                    dropped = voiced < 0.5 and (rel_db is None
+                                                or rel_db < -4)
                 else:
-                    # Energy separates real devoicing (quiet) from Praat
-                    # missing voicing on a loud vowel, and catches
-                    # devoicing where Praat hallucinates F0 in frication.
-                    dropped = candidate and (
-                        (voiced < cfg.voiced_ratio_min and v_ms < 90
-                         and rel_db < -6)
-                        or (v_ms < 55 and rel_db < -12))
-                devoiced = candidate and (v_ms < 60 or voiced < 0.5)
+                    dropped = False
+                devoiced = candidate and (dropped or v_ms < 60
+                                          or voiced < 0.5)
                 if candidate:
                     warnings.append(
-                        f"無声化候補 {mora.text}: 区間{v_ms:.0f}ms "
+                        f"無声化候補 {mora.text}: 予測{score:.2f} 区間{v_ms:.0f}ms "
                         f"有声率{voiced:.2f} "
                         f"相対音量{rel_db if rel_db is None else round(rel_db, 1)}dB "
                         f"-> {'脱落' if dropped else '無声化' if devoiced else '通常'}")
