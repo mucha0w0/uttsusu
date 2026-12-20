@@ -211,6 +211,21 @@ def _match_intervals(moras: list[Mora], phones: list[dict]):
     return per_mora, pauses, warnings
 
 
+VOWEL_KANA = {"a": "あ", "i": "い", "u": "う", "e": "え", "o": "お",
+              "N": "ん"}
+
+
+def _vowel_prefixes(vowel: str) -> list[str]:
+    """VC/VV/ending prefix spellings: romaji (a k) and kana (あ k).
+
+    The standard CVVC form writes the previous vowel in romaji
+    (a k / a い / a R) and standalone vowels in kana (あ), but some
+    banks write the prefix vowel in kana too, so try both.
+    """
+    kana = VOWEL_KANA.get(vowel)
+    return [vowel, kana] if kana and kana != vowel else [vowel]
+
+
 def _velocity_for(oto: OtoEntry | None, target_cons_ms: float) -> float:
     """Scale the oto consonant (preutterance) to the measured length.
 
@@ -322,7 +337,8 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                     warnings=[] if oto else
                     [f"エイリアスがありません: {candidates}"]))
             elif mora.kind in ("V", "N"):
-                candidates = ([f"{prev.vowel} {mora.text}"]
+                candidates = ([f"{p} {mora.text}"
+                               for p in _vowel_prefixes(prev.vowel)]
                               if prev and prev.vowel else []) + [mora.text]
                 oto = vb.find(candidates)
                 duration = max(v_ms, cfg.min_note_ms)
@@ -350,7 +366,8 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                             f"子音脱落と判定しVCを省略: {mora.text} "
                             f"({c_ms:.0f}ms)")
                     else:
-                        candidates = [f"{prev.vowel} {mora.consonant}"]
+                        candidates = [f"{p} {mora.consonant}"
+                                      for p in _vowel_prefixes(prev.vowel)]
                         oto = vb.find(candidates)
                         note_num, bend = pitch_for(
                             c_start - (vc_ms - c_ms) / 1000,
@@ -409,7 +426,8 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
         # Phrase-final ending sample, only if the voicebank has it.
         last = moras[phrase[-1]]
         if last.vowel:
-            oto = vb.find([f"{last.vowel} R"])
+            oto = vb.find([f"{p} R"
+                           for p in _vowel_prefixes(last.vowel)])
             if oto:
                 end_ms = notes[-1].start_ms + notes[-1].duration_ms
                 note_num, bend = pitch_for(end_ms / 1000,

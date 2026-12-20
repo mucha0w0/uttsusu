@@ -121,7 +121,7 @@ python -m uttsusu run `
 - apiVersionエラー: 旧形式エンジン（id `mms.praat`）を指定している。
   新しい `.otcex` を導入し直す
 - エイリアスが見つからない: 音源のCVVC表記が代表形
-  （`- か` / `か` / `a k` / `a い` / `a R` / `R`）と違う。
+  （`- か` / `か` / `a k`・`あ k` / `a い`・`あ い` / `a R`・`あ R` / `R`）と違う。
   警告に出るエイリアス名を確認する
 - parselmouthのimportエラー: `pip install praat-parselmouth` を
   ウッツスを実行するPythonと同じ環境に入れる
@@ -205,7 +205,7 @@ python3 -m unittest discover -s tests -v
 - 脱落判定は単純ルール。任意音素つきアライメントは未実装
 - 境界の精密化（スペクトル変化等）は未実装。アライナの区間をそのまま使う
 - CVVCエイリアス体系の揺れは、代表的な表記
-  （`- か` / `か` / `a k` / `a い` / `a R` / `R`）のみ対応。
+  （`- か` / `か` / `a k`・`あ k` / `a い`・`あ い` / `a R`・`あ R` / `R`）のみ対応。
   見つからないエイリアスは警告してエラーにする
 - resampler/wavtoolへの引数はUTAU本体・OpenUtauの計算
   （velocityによる先行発声・オーバーラップ伸縮、食い込み補正とSTP、

@@ -72,3 +72,26 @@ class ClosureTest(unittest.TestCase):
                          ["- ず", "u t", "と", "o R"])
         # VC = closure 100ms + t 50ms; no っ/cl alias note
         self.assertAlmostEqual(notes[1].duration_ms, 150)
+
+
+class KanaPrefixAliasTest(unittest.TestCase):
+    def test_kana_vowel_prefix_bank(self):
+        from uttsusu.notes import NoteConfig, build_notes
+        from uttsusu.phonemes import moras_from_kana
+        from uttsusu.pitch import F0Track
+        vb = Voicebank(Path("."))
+        for alias in ("- か", "あ s", "さ", "あ R"):
+            vb.entries[alias] = OtoEntry(Path("x.wav"), alias,
+                                         consonant=50, preutterance=50,
+                                         overlap=20)
+        moras = moras_from_kana("かさ")
+        phones = [
+            {"phone": "k", "start": 0.0, "end": 0.05},
+            {"phone": "a", "start": 0.05, "end": 0.20},
+            {"phone": "s", "start": 0.20, "end": 0.30},
+            {"phone": "a", "start": 0.30, "end": 0.45},
+        ]
+        f0 = F0Track([(t / 100, 200.0) for t in range(50)])
+        notes, warnings = build_notes(moras, phones, f0, vb, NoteConfig())
+        self.assertEqual([n.alias for n in notes],
+                         ["- か", "あ s", "さ", "あ R"])
