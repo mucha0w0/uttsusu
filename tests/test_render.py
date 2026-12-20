@@ -95,3 +95,19 @@ class KanaPrefixAliasTest(unittest.TestCase):
         notes, warnings = build_notes(moras, phones, f0, vb, NoteConfig())
         self.assertEqual([n.alias for n in notes],
                          ["- か", "あ s", "さ", "あ R"])
+
+
+class PauseMoraTest(unittest.TestCase):
+    def test_punctuation_mora_is_rest(self):
+        from uttsusu.phonemes import moras_from_query
+        q = {"accent_phrases": [
+            {"moras": [{"text": "ワ", "consonant": "w", "vowel": "a"},
+                       {"text": ",", "consonant": None, "vowel": "a"}],
+             "pause_mora": None},
+            {"moras": [{"text": "ン", "consonant": None, "vowel": "N"}],
+             "pause_mora": None},
+        ]}
+        moras = moras_from_query(q)
+        self.assertEqual([(m.text, m.kind) for m in moras],
+                         [("わ", "CV"), ("", "rest"), ("ん", "N")])
+        self.assertEqual(moras[2].vowel, "N")

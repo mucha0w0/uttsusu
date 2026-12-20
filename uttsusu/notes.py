@@ -136,7 +136,7 @@ class NoteConfig:
     default_note: int = 60             # when no F0 is available
     min_note_ms: float = 30.0
     vowel_drop_ms: float = 30.0        # shorter + unvoiced -> devoiced
-    consonant_drop_ms: float = 20.0    # shorter VC -> omitted
+    consonant_drop_ms: float = 10.0    # shorter VC -> omitted
     voiced_ratio_min: float = 0.3
     end_note_ms: float = 80.0
     pause_ms: float = 300.0            # when alignment has no silence span
@@ -222,6 +222,8 @@ def _vowel_prefixes(vowel: str) -> list[str]:
     (a k / a い / a R) and standalone vowels in kana (あ), but some
     banks write the prefix vowel in kana too, so try both.
     """
+    if vowel == "N":
+        return ["n", "N", "ん"]
     kana = VOWEL_KANA.get(vowel)
     return [vowel, kana] if kana and kana != vowel else [vowel]
 

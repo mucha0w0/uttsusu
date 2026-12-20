@@ -46,13 +46,19 @@ def moras_from_query(query: dict) -> list[Mora]:
                 for c in m.get("text", ""))
             consonant = m.get("consonant") or None
             vowel_raw = m.get("vowel") or None
+            if text in "、。,.!?！？…・「」『』" or vowel_raw == "pau":
+                # AivisSpeech can return punctuation as a mora (e.g. ","
+                # with vowel "a"); it is a pause, not a vowel note.
+                moras.append(Mora("", None, None, "rest", phrase_idx))
+                continue
             devoiced = bool(vowel_raw and vowel_raw.isupper())
             vowel = vowel_raw.lower() if vowel_raw else None
             if vowel not in VOWELS:
                 vowel = None
             kind = _kind(text, consonant, vowel)
             if kind == "N":
-                consonant, vowel = "N", None
+                # Keep vowel="N" so the next VC can use an n-prefix alias.
+                consonant, vowel = "N", "N"
             if kind == "Q":
                 consonant, vowel = "cl", None
             moras.append(Mora(text, consonant, vowel, kind,
@@ -115,7 +121,7 @@ def moras_from_kana(text: str) -> list[Mora]:
                     m.consonant, m.consonant + "y")
             m.vowel = _SMALL[ch]
         elif ch == "ん":
-            moras.append(Mora("ん", "N", None, "N", phrase))
+            moras.append(Mora("ん", "N", "N", "N", phrase))
         elif ch == "っ":
             moras.append(Mora("っ", "cl", None, "Q", phrase))
         elif ch in _KANA:
