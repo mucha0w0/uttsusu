@@ -1,0 +1,375 @@
+"""oto.ini parsing, CVVC alias resolution, note building, pitchbend codec.
+
+Core idea: in CVVC oto.ini, preutterance sits on the C/V boundary (CV
+entries) and the V/C boundary (VC entries). Aligning preutterance to the
+note start makes the note grid equal to the measured phoneme-boundary
+grid: CV note length = vowel span, VC note length = consonant span.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from .phonemes import Mora, expected_phones
+from .pitch import F0Track, cents_between, hz_to_midi, midi_to_hz
+
+B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+
+# --- pitchbend codec (UTAU: 12-bit cents, Base64 pairs, #runlen# RLE) ---
+
+def encode_pitchbend(cents: list[int]) -> str:
+    out: list[str] = []
+    last: int | None = None
+    run = 0
+    for value in cents:
+        value = max(-2048, min(2047, int(value)))
+        if value == last:
+            run += 1
+            continue
+        if run:
+            out.append(f"#{run}#")
+            run = 0
+        v = value + 4096 if value < 0 else value
+        out.append(B64[v >> 6] + B64[v & 0x3F])
+        last = value
+    if run:
+        out.append(f"#{run}#")
+    return "".join(out) or "AA"
+
+
+def decode_pitchbend(text: str) -> list[int]:
+    out: list[int] = []
+    i = 0
+    while i < len(text):
+        if text[i] == "#":
+            j = text.index("#", i + 1)
+            out.extend([out[-1]] * int(text[i + 1:j]))
+            i = j + 1
+        else:
+            v = (B64.index(text[i]) << 6) | B64.index(text[i + 1])
+            out.append(v - 4096 if v >= 2048 else v)
+            i += 2
+    return out
+
+
+# --- oto.ini -------------------------------------------------------------
+
+@dataclass
+class OtoEntry:
+    wav_path: Path
+    alias: str
+    offset: float = 0.0
+    consonant: float = 0.0     # fixed region
+    cutoff: float = 0.0
+    preutterance: float = 0.0
+    overlap: float = 0.0
+
+
+def _decode(data: bytes) -> str:
+    for enc in ("utf-8-sig", "cp932"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("cp932", errors="replace")
+
+
+def parse_oto_ini(path: Path) -> list[OtoEntry]:
+    entries = []
+    for line in _decode(path.read_bytes()).splitlines():
+        line = line.strip()
+        if not line or "=" not in line:
+            continue
+        filename, rest = line.split("=", 1)
+        parts = rest.split(",")
+        alias = parts[0].strip() or Path(filename.strip()).stem
+        nums = []
+        for p in parts[1:6]:
+            try:
+                nums.append(float(p))
+            except ValueError:
+                nums.append(0.0)
+        nums += [0.0] * (5 - len(nums))
+        entries.append(OtoEntry(path.parent / filename.strip(), alias, *nums))
+    return entries
+
+
+@dataclass
+class Voicebank:
+    root: Path
+    entries: dict[str, OtoEntry] = field(default_factory=dict)
+    name: str = ""
+
+    @classmethod
+    def load(cls, root: str | Path) -> "Voicebank":
+        root = Path(root)
+        if not root.is_dir():
+            raise NotADirectoryError(root)
+        vb = cls(root=root, name=root.name)
+        char = root / "character.txt"
+        if char.exists():
+            for line in _decode(char.read_bytes()).splitlines():
+                if line.startswith("name="):
+                    vb.name = line[5:].strip() or vb.name
+        oto_files = sorted(root.rglob("oto.ini"),
+                           key=lambda p: len(p.relative_to(root).parts))
+        if not oto_files:
+            raise FileNotFoundError(f"oto.iniが見つかりません: {root}")
+        for oto in oto_files:
+            for entry in parse_oto_ini(oto):
+                vb.entries.setdefault(entry.alias, entry)
+        return vb
+
+    def find(self, candidates: list[str]) -> OtoEntry | None:
+        return next((self.entries[c] for c in candidates
+                     if c in self.entries), None)
+
+
+# --- note building --------------------------------------------------------
+
+@dataclass
+class NoteConfig:
+    tempo: float = 120.0
+    transpose: int = 0                 # semitones
+    default_note: int = 60             # when no F0 is available
+    min_note_ms: float = 30.0
+    vowel_drop_ms: float = 30.0        # shorter + unvoiced -> devoiced
+    consonant_drop_ms: float = 20.0    # shorter VC -> omitted
+    voiced_ratio_min: float = 0.3
+    end_note_ms: float = 80.0
+    pause_ms: float = 300.0            # when alignment has no silence span
+    modulation: float = 0.0
+    flags: str = ""
+
+
+@dataclass
+class Note:
+    alias: str
+    kind: str                # CV / VC / VV / end / rest
+    start_ms: float          # boundary time on the teacher timeline
+    duration_ms: float
+    note_num: int = 60
+    velocity: float = 100.0
+    intensity: float = 100.0
+    pitchbend: str = "AA"
+    oto: OtoEntry | None = None
+    mora_text: str = ""
+    devoiced: bool = False
+    warnings: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["oto"] = ({"alias": self.oto.alias,
+                     "wav": str(self.oto.wav_path),
+                     "offset": self.oto.offset,
+                     "consonant": self.oto.consonant,
+                     "cutoff": self.oto.cutoff,
+                     "preutterance": self.oto.preutterance,
+                     "overlap": self.oto.overlap} if self.oto else None)
+        return d
+
+
+def _match_intervals(moras: list[Mora], phones: list[dict]):
+    """Assign aligned intervals to expected phones, in order.
+
+    Returns (per-mora {"C": interval|None, "V": interval|None},
+             pause durations between phrases, warnings).
+    Silence spans are collected as pauses; label mismatches are accepted
+    by position but reported.
+    """
+    expected = expected_phones(moras)
+
+    def role(p):
+        if p.get("role"):
+            return p["role"]
+        label = p.get("phone", p.get("label", ""))
+        if label in ("無音", "息", "sil", "sp", ""):
+            return "rest"
+        return "V" if label in ("a", "i", "u", "e", "o", "N", "M") else "C"
+
+    aligned = [p for p in phones if role(p) != "rest"]
+    pauses = [(p["end"] - p["start"]) * 1000
+              for p in phones if role(p) == "rest"
+              and p["end"] - p["start"] > 0.03]
+    warnings = []
+    if len(aligned) != len(expected):
+        warnings.append(
+            f"音素数が一致しません: 期待{len(expected)} / 解析{len(aligned)}。"
+            "順序対応で割り当てます")
+    per_mora: dict[int, dict] = {}
+    for exp, got in zip(expected, aligned):
+        got_phone = got.get("phone", got.get("label", ""))
+        if exp["phone"] != got_phone and not (
+                exp["phone"] == "N" and got_phone in ("N", "M")):
+            warnings.append(
+                f"音素ラベル不一致: 期待{exp['phone']} / 解析{got_phone}"
+                f" ({exp['text']})")
+        per_mora.setdefault(exp["mora"], {})[exp["role"]] = got
+    return per_mora, pauses, warnings
+
+
+def _velocity_for(oto: OtoEntry | None, target_cons_ms: float) -> float:
+    """Scale the oto consonant (preutterance) to the measured length.
+
+    UTAU: consonant length multiplier = 2 ** ((100 - velocity) / 100).
+    """
+    if not oto or oto.preutterance <= 0 or target_cons_ms <= 0:
+        return 100.0
+    velocity = 100 - 100 * math.log2(target_cons_ms / oto.preutterance)
+    return max(0.0, min(200.0, velocity))
+
+
+def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
+                vb: Voicebank, config: NoteConfig | None = None
+                ) -> tuple[list[Note], list[str]]:
+    cfg = config or NoteConfig()
+    per_mora, pauses, warnings = _match_intervals(moras, phones)
+    f0 = f0.smoothed()
+    interp = f0.interpolated()
+    notes: list[Note] = []
+    pause_idx = 0
+
+    def pitch_for(start_s: float, end_s: float, duration_ms: float):
+        median = f0.median_hz(start_s, end_s)
+        if median is None and interp:
+            median = f0.hz_at((start_s + end_s) / 2, interp)
+        if median is None:
+            return cfg.default_note + cfg.transpose, "AA"
+        note_num = int(round(hz_to_midi(median))) + cfg.transpose
+        note_num = max(24, min(96, note_num))
+        # Pitchbend points: 96 per quarter note at the render tempo.
+        step_ms = 60000 / cfg.tempo / 96
+        count = max(1, int(duration_ms / step_ms))
+        ref = midi_to_hz(note_num - cfg.transpose)
+        cents = []
+        for i in range(count):
+            hz = f0.hz_at(start_s + i * step_ms / 1000, interp)
+            cents.append(int(round(cents_between(hz, ref))) if hz else 0)
+        return note_num, encode_pitchbend(cents)
+
+    # Split into phrases at rest moras.
+    phrases: list[list[int]] = [[]]
+    for i, mora in enumerate(moras):
+        if mora.kind == "rest":
+            phrases.append([])
+        else:
+            phrases[-1].append(i)
+    phrases = [p for p in phrases if p]
+
+    for phrase_no, phrase in enumerate(phrases):
+        if phrase_no > 0:
+            pause = pauses[pause_idx] if pause_idx < len(pauses) \
+                else cfg.pause_ms
+            pause_idx += 1
+            notes.append(Note("R", "rest", notes[-1].start_ms
+                              + notes[-1].duration_ms if notes else 0,
+                              max(pause, cfg.min_note_ms),
+                              note_num=cfg.default_note))
+        prev: Mora | None = None
+        for pos, mora_idx in enumerate(phrase):
+            mora = moras[mora_idx]
+            spans = per_mora.get(mora_idx, {})
+            c_span, v_span = spans.get("C"), spans.get("V")
+            c_ms = (c_span["end"] - c_span["start"]) * 1000 if c_span else 0.0
+            v_ms = (v_span["end"] - v_span["start"]) * 1000 if v_span else 0.0
+            v_start = v_span["start"] if v_span else (
+                c_span["end"] if c_span else 0.0)
+            c_start = c_span["start"] if c_span else v_start
+
+            if mora.kind == "Q":
+                # っ: a VC-like closure note; the next CV follows directly.
+                candidates = ([f"{prev.vowel} っ", f"{prev.vowel} cl"]
+                              if prev and prev.vowel else []) + ["っ", "cl"]
+                oto = vb.find(candidates)
+                duration = max(c_ms, cfg.min_note_ms)
+                note_num, bend = pitch_for(c_start, c_start + duration / 1000,
+                                           duration)
+                notes.append(Note(oto.alias if oto else candidates[0], "VC",
+                                  c_start * 1000, duration, note_num,
+                                  pitchbend=bend, oto=oto,
+                                  mora_text=mora.text,
+                                  warnings=[] if oto else
+                                  [f"エイリアスがありません: {candidates}"]))
+                prev = mora
+                continue
+
+            if pos == 0:
+                candidates = [f"- {mora.text}", mora.text]
+                oto = vb.find(candidates)
+                duration = max(v_ms, cfg.min_note_ms)
+                note_num, bend = pitch_for(v_start, v_start + v_ms / 1000,
+                                           duration)
+                notes.append(Note(
+                    oto.alias if oto else candidates[0], "CV",
+                    v_start * 1000, duration, note_num,
+                    velocity=_velocity_for(oto, c_ms), pitchbend=bend,
+                    oto=oto, mora_text=mora.text,
+                    warnings=[] if oto else
+                    [f"エイリアスがありません: {candidates}"]))
+            elif mora.kind in ("V", "N"):
+                candidates = ([f"{prev.vowel} {mora.text}"]
+                              if prev and prev.vowel else []) + [mora.text]
+                oto = vb.find(candidates)
+                duration = max(v_ms, cfg.min_note_ms)
+                note_num, bend = pitch_for(v_start, v_start + v_ms / 1000,
+                                           duration)
+                notes.append(Note(
+                    oto.alias if oto else candidates[0], "VV",
+                    v_start * 1000, duration, note_num, pitchbend=bend,
+                    oto=oto, mora_text=mora.text,
+                    warnings=[] if oto else
+                    [f"エイリアスがありません: {candidates}"]))
+            else:  # CV after the phrase head: VC transition + CV
+                if prev is not None and prev.kind != "Q" and prev.vowel:
+                    if c_ms < cfg.consonant_drop_ms:
+                        warnings.append(
+                            f"子音脱落と判定しVCを省略: {mora.text} "
+                            f"({c_ms:.0f}ms)")
+                    else:
+                        candidates = [f"{prev.vowel} {mora.consonant}"]
+                        oto = vb.find(candidates)
+                        note_num, bend = pitch_for(
+                            c_start, c_start + c_ms / 1000, c_ms)
+                        notes.append(Note(
+                            oto.alias if oto else candidates[0], "VC",
+                            c_start * 1000, c_ms, note_num, pitchbend=bend,
+                            oto=oto, mora_text=mora.text,
+                            warnings=[] if oto else
+                            [f"エイリアスがありません: {candidates}"]))
+                candidates = [mora.text]
+                oto = vb.find(candidates)
+                voiced = f0.voiced_ratio(v_start, v_start + v_ms / 1000)
+                devoiced = mora.devoiced or (
+                    v_ms < cfg.vowel_drop_ms
+                    and (mora.devoicing_candidate
+                         or voiced < cfg.voiced_ratio_min))
+                duration = max(v_ms, cfg.min_note_ms)
+                note_num, bend = pitch_for(v_start, v_start + v_ms / 1000,
+                                           duration)
+                notes.append(Note(
+                    oto.alias if oto else candidates[0], "CV",
+                    v_start * 1000, duration, note_num,
+                    velocity=_velocity_for(oto, c_ms),
+                    intensity=60.0 if devoiced else 100.0,
+                    pitchbend=bend, oto=oto, mora_text=mora.text,
+                    devoiced=devoiced,
+                    warnings=[] if oto else
+                    [f"エイリアスがありません: {candidates}"]))
+            prev = mora
+
+        # Phrase-final ending sample, only if the voicebank has it.
+        last = moras[phrase[-1]]
+        if last.vowel:
+            oto = vb.find([f"{last.vowel} R"])
+            if oto:
+                end_ms = notes[-1].start_ms + notes[-1].duration_ms
+                note_num, bend = pitch_for(end_ms / 1000,
+                                           end_ms / 1000
+                                           + cfg.end_note_ms / 1000,
+                                           cfg.end_note_ms)
+                notes.append(Note(oto.alias, "end", end_ms, cfg.end_note_ms,
+                                  note_num, pitchbend=bend, oto=oto,
+                                  mora_text=last.text))
+    return notes, warnings
