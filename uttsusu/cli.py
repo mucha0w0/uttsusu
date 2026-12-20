@@ -34,6 +34,8 @@ def main(argv=None) -> int:
         description="AivisSpeechの演技をCVVC音源で再演する試作")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    sub.add_parser("gui", help="GUIを開く")
+
     p = sub.add_parser("speakers", help="AivisSpeechの話者一覧")
     p.add_argument("--engine-url", default=DEFAULT_ENGINE_URL)
 
@@ -64,6 +66,9 @@ def main(argv=None) -> int:
     _add_note_options(p)
 
     args = parser.parse_args(argv)
+    if args.command == "gui":
+        from .gui import launch
+        return launch()
     if args.command == "speakers":
         client = AivisSpeechClient(args.engine_url)
         for speaker in client.speakers():

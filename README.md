@@ -38,7 +38,7 @@ CVVCの原音設定では先行発声がC/V・V/C境界にあるため、ノー�
 ```powershell
 git clone https://github.com/mucha0w0/uttsusu.git
 cd uttsusu
-python -m unittest discover -s tests   # 動作確認（8件OKになればよい）
+python -m unittest discover -s tests   # 動作確認（12件OKになればよい）
 pip install praat-parselmouth          # F0推定（--praat）に必要
 ```
 
@@ -121,6 +121,19 @@ python -m uttsusu run `
 
 Python 3.11+、標準ライブラリのみ（Praat経路だけ任意依存）。
 
+GUI（tkinter、追加依存なし）:
+
+```powershell
+python -m uttsusu gui
+```
+
+テキスト・話者（「一覧取得」でAivisSpeechから取得）・各フォルダ／
+実行ファイル・詳細オプションを指定して実行できる。設定は
+`~/.uttsusu/settings.json` に保存され、次回起動時に復元される。
+MMS+PraatエンジンフォルダはOTOcetera導入済みの場所を自動で初期値にする。
+
+CLI:
+
 ```bash
 # 話者（スタイルID）一覧。AivisSpeech Engine起動が前提
 python3 -m uttsusu speakers
@@ -163,6 +176,7 @@ python3 -m uttsusu run \
 | `uttsusu/notes.py` | oto.iniパース、CVVC解決、脱落判定、ピッチベンド符号化 |
 | `uttsusu/render.py` | resampler/wavtoolコマンド構築・実行・キャッシュ |
 | `uttsusu/cli.py` | CLI |
+| `uttsusu/gui.py` | tkinter GUI（設定保存つき） |
 
 教師・アライナ・レンダラは境界を分けてあるので差し替え可能。
 
