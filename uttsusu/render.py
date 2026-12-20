@@ -101,11 +101,15 @@ def _layout(notes: list[Note]) -> list[dict]:
         p4 = note.duration_ms - tail_intrude + tail_overlap
         p3 = max(p2, p4 - fade_out)
         # wavtool envelope args: p1 p2 p3 v1 v2 v3 v4 overlap p4 p5 v5
-        # p5=0: v2=v5=100 anyway, and a large p5 (preutterance-sized)
-        # makes the envelope longer than short VC notes, chopping them.
+        # Points: start ->p1-> p2 ->p5-> ... ->p3-> p4 -> end, where
+        # p1/p2/p5 are distances from the left and p3/p4 from the right.
+        # Our env0 is the sample start (p1=0, v1=0), env1 is fade-in
+        # end (p2=fade-in), env2 the boundary (p5), env3 fade-out start
+        # (p3=fade-out), env4 the envelope end, which sits `pre` before
+        # the sample end (p4=pre, v4=0).
         layout[i]["envelope"] = [
-            _fmt(p1 - p0), _fmt(p4 - p3), "0", "0", "100", "100", "0",
-            _fmt(ovl), "0", "0", "100"]
+            "0", _fmt(p1 - p0), _fmt(p4 - p3), "0", "100", "100", "0",
+            _fmt(ovl), _fmt(pre), _fmt(p2 - p1), "100"]
     return layout
 
 
