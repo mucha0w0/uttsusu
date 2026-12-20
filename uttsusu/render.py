@@ -101,9 +101,11 @@ def _layout(notes: list[Note]) -> list[dict]:
         p4 = note.duration_ms - tail_intrude + tail_overlap
         p3 = max(p2, p4 - fade_out)
         # wavtool envelope args: p1 p2 p3 v1 v2 v3 v4 overlap p4 p5 v5
+        # p5=0: v2=v5=100 anyway, and a large p5 (preutterance-sized)
+        # makes the envelope longer than short VC notes, chopping them.
         layout[i]["envelope"] = [
             _fmt(p1 - p0), _fmt(p4 - p3), "0", "0", "100", "100", "0",
-            _fmt(ovl), "0", _fmt(p2 - p1), "100"]
+            _fmt(ovl), "0", "0", "100"]
     return layout
 
 
