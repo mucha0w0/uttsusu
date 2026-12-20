@@ -384,9 +384,15 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                     warnings=[] if oto else
                     [f"エイリアスがありません: {candidates}"]))
             elif mora.kind in ("V", "N"):
-                candidates = ([f"{p} {mora.text}"
+                # Continuous-style VV aliases: 「a あ」「i あ」 (previous
+                # vowel + this kana). Long-vowel ー uses its vowel kana.
+                kana = (VOWEL_KANA.get(mora.vowel, mora.text)
+                        if mora.text == "ー" else mora.text)
+                candidates = ([f"{p} {kana}"
                                for p in _vowel_prefixes(prev.vowel)]
-                              if prev and prev.vowel else []) + [mora.text]
+                              if prev and prev.vowel else [])
+                candidates += [f"a {kana}", f"* {kana}", kana]
+                candidates = list(dict.fromkeys(candidates))
                 oto = vb.find(candidates)
                 duration = max(v_ms, cfg.min_note_ms)
                 vv_velocity = _velocity_for(
