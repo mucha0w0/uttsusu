@@ -19,6 +19,7 @@ DEFAULTS = {
     "speaker": "",
     "align_engine_dir": "",
     "praat": True,
+    "builtin": False,
     "voicebank": "",
     "resampler": "",
     "wavtool": "",
@@ -85,6 +86,8 @@ def build_argv(s: dict) -> list[str]:
         argv += ["--flags", s["flags"].strip()]
     if s["praat"]:
         argv.append("--praat")
+    if s.get("builtin"):
+        argv += ["--engine", "builtin"]
     if s["dry_run"]:
         argv.append("--dry-run")
     return argv
@@ -96,10 +99,12 @@ def validate(s: dict) -> list[str]:
         missing.append("テキスト")
     if not parse_speaker_id(s["speaker"]):
         missing.append("話者（スタイルID）")
-    for key, label in [("align_engine_dir", "解析エンジンフォルダ"),
-                       ("voicebank", "CVVC音源フォルダ"),
-                       ("resampler", "resampler"),
-                       ("wavtool", "wavtool")]:
+    required = [("align_engine_dir", "解析エンジンフォルダ"),
+                ("voicebank", "CVVC音源フォルダ")]
+    if not s.get("builtin"):
+        required += [("resampler", "resampler"),
+                     ("wavtool", "wavtool")]
+    for key, label in required:
         if not s[key].strip():
             missing.append(label)
     return missing
@@ -217,6 +222,11 @@ def launch() -> int:
     field("CVVC音源フォルダ", "voicebank", browse_dir)
     field("resampler", "resampler", browse_file)
     field("wavtool", "wavtool", browse_file)
+    ttk.Checkbutton(
+        main, text="内蔵エンジンを使う（resampler/wavtool不要・実験的）",
+        variable=vars_["builtin"]).grid(
+            row=row, column=1, sticky="w", pady=2)
+    row += 1
 
     section("出力")
     field("出力WAV", "out", browse_save)

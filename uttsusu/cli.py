@@ -67,8 +67,11 @@ def main(argv=None) -> int:
     p.add_argument("--praat", action="store_true",
                    help="parselmouthでF0を推定する")
     p.add_argument("--voicebank", required=True, help="CVVC音源フォルダ")
-    p.add_argument("--resampler", required=True)
-    p.add_argument("--wavtool", required=True)
+    p.add_argument("--engine", choices=("resampler", "builtin"),
+                   default="resampler",
+                   help="builtin=内蔵エンジン（resampler/wavtool不要）")
+    p.add_argument("--resampler")
+    p.add_argument("--wavtool")
     p.add_argument("--out", required=True, help="出力WAV")
     p.add_argument("--work-dir", default="work",
                    help="中間JSON・キャッシュの置き場所")
@@ -168,6 +171,19 @@ def main(argv=None) -> int:
             print(f"warning: {warning}", file=sys.stderr)
 
     # 5. Render
+    if args.engine == "builtin":
+        from .builtin import render_builtin
+        if args.dry_run:
+            print("builtin engine (dry-run)")
+            return 0
+        for line in render_builtin(notes, Path(args.out),
+                                   tempo=cfg.tempo):
+            print(line)
+        print(f"出力しました: {args.out}（中間ファイル: {work}/）")
+        return 0
+    if not args.resampler or not args.wavtool:
+        parser.error("--engine resampler には --resampler と "
+                     "--wavtool が必要です")
     commands = build_commands(notes, vb, args.resampler, args.wavtool,
                               args.out, work / "cache", cfg)
     (work / "commands.txt").write_text(format_commands(commands) + "\n",
