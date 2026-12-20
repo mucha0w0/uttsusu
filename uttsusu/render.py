@@ -82,9 +82,9 @@ def _layout(notes: list[Note]) -> list[dict]:
         # Envelope (OpenUtau ValidateEnvelope + ExeWavtool.GetEnvelope):
         # fade-in = overlap when crossfading, fade-out = next overlap.
         pre, ovl = layout[i]["pre"], layout[i]["overlap"]
-        fade_in = ovl if (i > 0 and notes[i - 1].kind != "rest"
+        fade_in = min(ovl, 30.0) if (i > 0 and notes[i - 1].kind != "rest"
                           and ovl > 0) else 5.0
-        fade_out = tail_overlap if tail_overlap > 0 else 10.0
+        fade_out = min(tail_overlap, 30.0) if tail_overlap > 0 else 10.0
         p0 = -pre
         p1 = max(p0 + 5, p0 + fade_in)
         p2 = max(0.0, p1)
@@ -141,10 +141,12 @@ def build_commands(notes: list[Note], vb: Voicebank, resampler: str,
         cache = cache_dir / f"{key}_{note.alias}.wav"
         commands.append([
             resampler, str(oto.wav_path), str(cache),
-            note_name(note.note_num), _fmt(note.velocity),
-            cfg.flags or " ", _fmt(oto.offset), str(length_req),
-            _fmt(oto.consonant), _fmt(oto.cutoff), _fmt(note.intensity),
-            _fmt(cfg.modulation), f"!{cfg.tempo:g}", note.pitchbend,
+            note_name(note.note_num), str(int(round(note.velocity))),
+            cfg.flags, _fmt(oto.offset), str(length_req),
+            _fmt(oto.consonant), _fmt(oto.cutoff),
+            str(int(round(note.intensity))),
+            str(int(round(cfg.modulation))), f"!{cfg.tempo:g}",
+            note.pitchbend,
         ])
         dur = (f"{ticks}@{cfg.tempo:g}"
                f"{lay['dur_correction']:+.1f}".rstrip("0").rstrip("."))
@@ -192,3 +194,9 @@ def execute(commands: list[list[str]], cache_dir: str | Path,
             raise RenderError(
                 f"コマンド失敗 ({proc.returncode}): {shlex.join(cmd)}\n"
                 f"{(proc.stderr or proc.stdout)[-1000:]}")
+    whd = Path(str(out_wav) + ".whd")
+    dat = Path(str(out_wav) + ".dat")
+    if whd.exists() and dat.exists():
+        Path(out_wav).write_bytes(whd.read_bytes() + dat.read_bytes())
+        whd.unlink()
+        dat.unlink()

@@ -388,11 +388,14 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                               if prev and prev.vowel else []) + [mora.text]
                 oto = vb.find(candidates)
                 duration = max(v_ms, cfg.min_note_ms)
+                vv_velocity = _velocity_for(
+                    oto, notes[-1].duration_ms if notes else 0)
                 note_num, bend = pitch_for(v_start, v_start + v_ms / 1000,
-                                           duration, oto, _velocity_for(oto, c_ms))
+                                           duration, oto, vv_velocity)
                 notes.append(Note(
                     oto.alias if oto else candidates[0], "VV",
-                    v_start * 1000, duration, note_num, pitchbend=bend,
+                    v_start * 1000, duration, note_num,
+                    velocity=vv_velocity, pitchbend=bend,
                     oto=oto, mora_text=mora.text,
                     warnings=[] if oto else
                     [f"エイリアスがありません: {candidates}"]))
@@ -411,13 +414,16 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                         candidates = [f"{p} {mora.consonant}"
                                       for p in _vowel_prefixes(prev.vowel)]
                         oto = vb.find(candidates)
+                        vc_velocity = _velocity_for(
+                            oto, notes[-1].duration_ms if notes else 0)
                         note_num, bend = pitch_for(
                             c_start - (vc_ms - c_ms) / 1000,
-                            c_start + c_ms / 1000, vc_ms, oto)
+                            c_start + c_ms / 1000, vc_ms, oto, vc_velocity)
                         notes.append(Note(
                             oto.alias if oto else candidates[0], "VC",
                             c_start * 1000 - (vc_ms - c_ms), vc_ms,
-                            note_num, pitchbend=bend,
+                            note_num, velocity=vc_velocity,
+                            pitchbend=bend,
                             oto=oto, mora_text=mora.text,
                             warnings=[] if oto else
                             [f"エイリアスがありません: {candidates}"]))
