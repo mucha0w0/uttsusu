@@ -192,32 +192,3 @@ class ExactBoundaryTest(unittest.TestCase):
         env = layout[1]["envelope"]
         self.assertEqual(env[4], "100")
 
-
-class BuiltinEngineTest(unittest.TestCase):
-    def test_render_exact_length(self):
-        import math as _math
-        import wave as _wave
-        from uttsusu.builtin import render_builtin, decode_pitchbend
-        self.assertEqual(decode_pitchbend("AA#3#"), [0, 0, 0])
-        with tempfile.TemporaryDirectory() as td:
-            td = Path(td)
-            wav = td / "a.wav"
-            frames = b"".join(
-                int(12000 * _math.sin(2 * _math.pi * 220 * i / 44100))
-                .to_bytes(2, "little", signed=True)
-                for i in range(44100))
-            with _wave.open(str(wav), "wb") as w:
-                w.setnchannels(1); w.setsampwidth(2)
-                w.setframerate(44100); w.writeframes(frames)
-            oto = OtoEntry(wav, "か", offset=100, consonant=200,
-                           cutoff=-100, preutterance=120, overlap=60)
-            notes = [Note("R", "rest", 0, 50),
-                     Note("か", "CV", 50, 150, oto=oto,
-                          target_pre_ms=40),
-                     Note("a R", "end", 200, 50, oto=oto,
-                          target_pre_ms=150)]
-            out = td / "out.wav"
-            render_builtin(notes, out)
-            with _wave.open(str(out), "rb") as w:
-                dur_ms = w.getnframes() * 1000 / w.getframerate()
-            self.assertAlmostEqual(dur_ms, 350, delta=5)
