@@ -216,8 +216,10 @@ class EndToEndTest(unittest.TestCase):
             self.assertTrue(out.exists() and out.stat().st_size > 0)
             notes = json.loads((work / "notes.json").read_text(
                 encoding="utf-8"))
+            # Teacher fixture is a constant sine (loud), so the final
+            # vowel is judged present despite no F0 there.
             self.assertEqual([n["alias"] for n in notes["notes"]],
-                             ["R", "- で", "e s"])
+                             ["R", "- で", "e s", "す"])
             commands = (work / "commands.txt").read_text(encoding="utf-8")
             self.assertIn("resampler.py", commands)
             self.assertIn("wavtool.py", commands)

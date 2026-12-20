@@ -123,8 +123,10 @@ def f0_with_praat(wav_path: str | Path, time_step: float = 0.005,
             "parselmouthがありません。pip install praat-parselmouth "
             "するか、--f0-jsonでF0を渡してください") from e
     sound = parselmouth.Sound(str(wav_path))
-    pitch = sound.to_pitch(time_step=time_step, pitch_floor=floor,
-                           pitch_ceiling=ceiling)
+    pitch = sound.to_pitch_ac(
+        time_step=time_step, pitch_floor=floor, pitch_ceiling=ceiling,
+        very_accurate=True, voicing_threshold=0.45,
+        octave_jump_cost=0.35)
     times = pitch.xs()
     freqs = pitch.selected_array["frequency"]
     return F0Track([(float(t), float(hz)) for t, hz in zip(times, freqs)])
@@ -140,3 +142,28 @@ def midi_to_hz(midi: float) -> float:
 
 def cents_between(hz: float, ref_hz: float) -> float:
     return 1200 * math.log2(hz / ref_hz)
+
+
+def correct_octave_outliers(track: F0Track) -> F0Track:
+    """Fix isolated octave errors only; keep the raw contour otherwise.
+
+    Median smoothing flattens real speech pitch movement, so instead a
+    point is octave-shifted toward its neighbours only when it deviates
+    by more than 600 cents from their median.
+    """
+    pts = track.points
+    out = []
+    for i, (t, hz) in enumerate(pts):
+        if hz <= 0:
+            out.append((t, hz))
+            continue
+        neigh = [h for j, (_, h) in enumerate(pts)
+                 if h > 0 and j != i and abs(j - i) <= 2]
+        if neigh:
+            med = statistics.median(neigh)
+            while hz > med * 2 ** 0.5:
+                hz /= 2
+            while hz < med / 2 ** 0.5:
+                hz *= 2
+        out.append((t, hz))
+    return F0Track(out)

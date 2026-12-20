@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from .align import (EngineAligner, load_alignment_json,
-                    refine_silence, wav_duration)
+                    energy_track, refine_silence, wav_duration)
 from .notes import NoteConfig, Voicebank, build_notes
 from .phonemes import moras_from_kana, moras_from_query
 from .pitch import F0Track, f0_with_praat, load_f0
@@ -156,7 +156,8 @@ def main(argv=None) -> int:
                      consonant_drop_ms=args.consonant_drop_ms)
     notes, warnings = build_notes(
         moras, alignment["phones"], f0, vb, cfg,
-        total_duration_s=wav_duration(teacher_wav))
+        total_duration_s=wav_duration(teacher_wav),
+        energy=energy_track(teacher_wav))
     _write_json(work / "notes.json",
                 {"voicebank": vb.name, "warnings": warnings,
                  "notes": [n.to_dict() for n in notes]})

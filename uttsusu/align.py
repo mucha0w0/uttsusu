@@ -206,3 +206,18 @@ def refine_silence(wav_path: str | Path, phones: list[dict]) -> list[dict]:
     for s, e in silences:
         out.append({"phone": "sil", "role": "rest", "start": s, "end": e})
     return sorted(out, key=lambda p: p["start"])
+
+
+def energy_track(wav_path: str | Path) -> list[tuple[float, float]]:
+    """(time, dB relative to peak frame) every 5ms, for dropout judging."""
+    import math
+    samples, rate = _read_mono(wav_path)
+    frame = max(1, int(rate * 0.005))
+    rms = []
+    for i in range(0, len(samples), frame):
+        seg = samples[i:i + frame]
+        rms.append(math.sqrt(sum(v * v for v in seg) / len(seg))
+                   if seg else 0.0)
+    peak = max(rms) if rms else 1.0
+    return [(i * 0.005, 20 * math.log10(max(v, 1e-9) / peak))
+            for i, v in enumerate(rms)]

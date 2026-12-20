@@ -41,7 +41,7 @@ class LayoutTest(unittest.TestCase):
                               "out.wav", "cache")
         # length_req = ceil((100+30+0)/50+0.5)*50 = 200
         self.assertEqual(cmds[0][7], "200")
-        self.assertTrue(cmds[1][4].endswith("@120+30"))
+        self.assertTrue(cmds[1][4].endswith("@240+30"))
 
 
 if __name__ == "__main__":

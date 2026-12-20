@@ -12,7 +12,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .phonemes import Mora, expected_phones
-from .pitch import F0Track, cents_between, hz_to_midi, midi_to_hz
+from .pitch import (F0Track, cents_between, correct_octave_outliers,
+                    hz_to_midi, midi_to_hz)
 
 B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
@@ -131,7 +132,7 @@ class Voicebank:
 
 @dataclass
 class NoteConfig:
-    tempo: float = 120.0
+    tempo: float = 240.0
     transpose: int = 0                 # semitones
     default_note: int = 60             # when no F0 is available
     min_note_ms: float = 5.0
@@ -241,11 +242,12 @@ def _velocity_for(oto: OtoEntry | None, target_cons_ms: float) -> float:
 
 def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                 vb: Voicebank, config: NoteConfig | None = None,
-                total_duration_s: float | None = None
+                total_duration_s: float | None = None,
+                energy: list[tuple[float, float]] | None = None
                 ) -> tuple[list[Note], list[str]]:
     cfg = config or NoteConfig()
     per_mora, pauses, warnings = _match_intervals(moras, phones)
-    f0 = f0.smoothed(11)
+    f0 = correct_octave_outliers(f0)
     interp = f0.interpolated()
     notes: list[Note] = []
     pause_idx = 0
@@ -276,7 +278,7 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
         for i in range(count):
             hz = f0.hz_at(start_s - pre_ms / 1000 + i * step_ms / 1000,
                           interp)
-            cents.append(max(-1500, min(1500, int(round(
+            cents.append(max(-1900, min(1900, int(round(
                 cents_between(hz, ref))))) if hz else 0)
         return note_num, encode_pitchbend(cents)
 
@@ -288,6 +290,17 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
         else:
             phrases[-1].append(i)
     phrases = [p for p in phrases if p]
+
+    def interval_db(start_s: float, end_s: float) -> float | None:
+        if not energy:
+            return None
+        vals = [db for t, db in energy if start_s <= t < end_s]
+        return max(vals) if vals else None
+
+    vowel_dbs = [interval_db(sp["V"]["start"], sp["V"]["end"])
+                 for sp in per_mora.values() if sp.get("V")]
+    vowel_dbs = sorted(d for d in vowel_dbs if d is not None)
+    ref_db = vowel_dbs[len(vowel_dbs) // 2] if vowel_dbs else None
 
     def phrase_first_vowel_ms(phrase):
         for idx in phrase:
@@ -410,16 +423,39 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                             [f"エイリアスがありません: {candidates}"]))
                 candidates = [mora.text]
                 oto = vb.find(candidates)
-                voiced = f0.voiced_ratio(v_start, v_start + v_ms / 1000)
+                # Measure the centre of the interval: alignment
+                # boundaries are +-20ms, edges belong to neighbours.
+                c0 = v_start + v_ms * 0.0002
+                c1 = v_start + v_ms * 0.0008
+                voiced = f0.voiced_ratio(c0, c1) if c1 > c0 else \
+                    f0.voiced_ratio(v_start, v_start + v_ms / 1000)
+                v_db = interval_db(c0, c1)
+                rel_db = (v_db - ref_db) if (v_db is not None
+                                             and ref_db is not None) else None
                 # Forced alignment assigns an interval even to a dropped
                 # vowel (borrowing time from the consonants), so duration
                 # alone under-detects. Combine the devoicing environment
                 # with actual voicing: candidate + mostly unvoiced means
                 # the vowel is not really there, whatever its interval.
                 candidate = mora.devoiced or mora.devoicing_candidate
-                dropped = candidate and voiced < cfg.voiced_ratio_min \
-                    and v_ms < 90
+                if rel_db is None:
+                    dropped = candidate and voiced < cfg.voiced_ratio_min \
+                        and v_ms < 90
+                else:
+                    # Energy separates real devoicing (quiet) from Praat
+                    # missing voicing on a loud vowel, and catches
+                    # devoicing where Praat hallucinates F0 in frication.
+                    dropped = candidate and (
+                        (voiced < cfg.voiced_ratio_min and v_ms < 90
+                         and rel_db < -6)
+                        or (v_ms < 55 and rel_db < -12))
                 devoiced = candidate and (v_ms < 60 or voiced < 0.5)
+                if candidate:
+                    warnings.append(
+                        f"無声化候補 {mora.text}: 区間{v_ms:.0f}ms "
+                        f"有声率{voiced:.2f} "
+                        f"相対音量{rel_db if rel_db is None else round(rel_db, 1)}dB "
+                        f"-> {'脱落' if dropped else '無声化' if devoiced else '通常'}")
                 if dropped and notes and notes[-1].kind == "VC" \
                         and notes[-1].mora_text == mora.text:
                     # Omit the CV note; its interval is really consonant
