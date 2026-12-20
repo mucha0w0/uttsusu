@@ -132,7 +132,7 @@ class Voicebank:
 
 @dataclass
 class NoteConfig:
-    tempo: float = 240.0
+    tempo: float = 120.0
     transpose: int = 0                 # semitones
     default_note: int = 60             # when no F0 is available
     min_note_ms: float = 5.0

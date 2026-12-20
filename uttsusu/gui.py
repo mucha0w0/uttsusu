@@ -25,7 +25,7 @@ DEFAULTS = {
     "out": "out.wav",
     "work_dir": "work",
     "dry_run": False,
-    "tempo": "240",
+    "tempo": "120",
     "transpose": "0",
     "flags": "",
     "vowel_drop_ms": "30",
@@ -49,10 +49,9 @@ def load_settings(path: Path = SETTINGS_PATH) -> dict:
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
         settings.update({k: v for k, v in saved.items() if k in DEFAULTS})
-        # 旧デフォルト120のまま保存された設定は、ピッチ追従を細かくする
-        # ため240へ移行する（意図的に120へ戻したい場合はGUIで変更可能）。
-        if str(settings.get("tempo", "")).strip() == "120":
-            settings["tempo"] = "240"
+        # テンポ240は実機でブツブツしたため120へ戻す。
+        if str(settings.get("tempo", "")).strip() == "240":
+            settings["tempo"] = "120"
     except (OSError, ValueError):
         pass
     return settings
@@ -81,7 +80,7 @@ def build_argv(s: dict) -> list[str]:
             "--wavtool", s["wavtool"].strip(),
             "--out", s["out"].strip() or "out.wav",
             "--work-dir", s["work_dir"].strip() or "work",
-            "--tempo", s["tempo"].strip() or "240",
+            "--tempo", s["tempo"].strip() or "120",
             "--transpose", s["transpose"].strip() or "0",
             "--vowel-drop-ms", s["vowel_drop_ms"].strip() or "30",
             "--consonant-drop-ms", s["consonant_drop_ms"].strip() or "20"]
