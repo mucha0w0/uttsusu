@@ -281,6 +281,7 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                               max(pause, cfg.min_note_ms),
                               note_num=cfg.default_note))
         prev: Mora | None = None
+        pending_closure_ms = 0.0
         for pos, mora_idx in enumerate(phrase):
             mora = moras[mora_idx]
             spans = per_mora.get(mora_idx, {})
@@ -292,21 +293,19 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
             c_start = c_span["start"] if c_span else v_start
 
             if mora.kind == "Q":
-                # っ: a VC-like closure note; the next CV follows directly.
-                candidates = ([f"{prev.vowel} っ", f"{prev.vowel} cl"]
-                              if prev and prev.vowel else []) + ["っ", "cl"]
-                oto = vb.find(candidates)
-                duration = max(c_ms, cfg.min_note_ms)
-                note_num, bend = pitch_for(c_start, c_start + duration / 1000,
-                                           duration, oto, _velocity_for(oto, c_ms))
-                notes.append(Note(oto.alias if oto else candidates[0], "VC",
-                                  c_start * 1000, duration, note_num,
-                                  velocity=_velocity_for(oto, c_ms),
-                                  pitchbend=bend, oto=oto,
-                                  mora_text=mora.text,
-                                  warnings=[] if oto else
-                                  [f"エイリアスがありません: {candidates}"]))
-                prev = mora
+                # っ is not an alias: it lengthens the following consonant
+                # (the VC note), or becomes silence when nothing follows.
+                # ("cl" is only the OpenJTalk closure symbol used for
+                # alignment, not a UTAU alias.)
+                nxt = (moras[phrase[pos + 1]]
+                       if pos + 1 < len(phrase) else None)
+                if nxt is not None and nxt.kind == "CV":
+                    pending_closure_ms += max(c_ms, cfg.min_note_ms)
+                else:
+                    notes.append(Note(
+                        "R", "rest", c_start * 1000,
+                        max(c_ms, cfg.min_note_ms),
+                        note_num=cfg.default_note, mora_text=mora.text))
                 continue
 
             if pos == 0:
@@ -336,18 +335,30 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                     warnings=[] if oto else
                     [f"エイリアスがありません: {candidates}"]))
             else:  # CV after the phrase head: VC transition + CV
-                if prev is not None and prev.kind != "Q" and prev.vowel:
-                    if c_ms < cfg.consonant_drop_ms:
+                if pending_closure_ms and not (prev and prev.vowel):
+                    notes.append(Note(
+                        "R", "rest",
+                        (c_start * 1000) - pending_closure_ms,
+                        pending_closure_ms,
+                        note_num=cfg.default_note, mora_text="っ"))
+                    pending_closure_ms = 0.0
+                if prev is not None and prev.vowel:
+                    vc_ms = c_ms + pending_closure_ms
+                    pending_closure_ms = 0.0
+                    if vc_ms < cfg.consonant_drop_ms:
                         warnings.append(
                             f"子音脱落と判定しVCを省略: {mora.text} "
                             f"({c_ms:.0f}ms)")
                     else:
                         candidates = [f"{prev.vowel} {mora.consonant}"]
                         oto = vb.find(candidates)
-                        note_num, bend = pitch_for(c_start, c_start + c_ms / 1000, c_ms, oto)
+                        note_num, bend = pitch_for(
+                            c_start - (vc_ms - c_ms) / 1000,
+                            c_start + c_ms / 1000, vc_ms, oto)
                         notes.append(Note(
                             oto.alias if oto else candidates[0], "VC",
-                            c_start * 1000, c_ms, note_num, pitchbend=bend,
+                            c_start * 1000 - (vc_ms - c_ms), vc_ms,
+                            note_num, pitchbend=bend,
                             oto=oto, mora_text=mora.text,
                             warnings=[] if oto else
                             [f"エイリアスがありません: {candidates}"]))

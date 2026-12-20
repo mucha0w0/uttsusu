@@ -46,3 +46,29 @@ class LayoutTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClosureTest(unittest.TestCase):
+    def test_small_tsu_lengthens_next_consonant(self):
+        from uttsusu.notes import NoteConfig, build_notes
+        from uttsusu.phonemes import moras_from_kana
+        from uttsusu.pitch import F0Track
+        vb = Voicebank(Path("."))
+        for alias in ("- ず", "u t", "と", "o R"):
+            vb.entries[alias] = OtoEntry(Path("x.wav"), alias,
+                                         consonant=50, preutterance=50,
+                                         overlap=20)
+        moras = moras_from_kana("ずっと")
+        phones = [
+            {"phone": "z", "start": 0.0, "end": 0.05},
+            {"phone": "u", "start": 0.05, "end": 0.15},
+            {"phone": "cl", "start": 0.15, "end": 0.25},
+            {"phone": "t", "start": 0.25, "end": 0.30},
+            {"phone": "o", "start": 0.30, "end": 0.45},
+        ]
+        f0 = F0Track([(t / 100, 200.0) for t in range(50)])
+        notes, _ = build_notes(moras, phones, f0, vb, NoteConfig())
+        self.assertEqual([n.alias for n in notes],
+                         ["- ず", "u t", "と", "o R"])
+        # VC = closure 100ms + t 50ms; no っ/cl alias note
+        self.assertAlmostEqual(notes[1].duration_ms, 150)
