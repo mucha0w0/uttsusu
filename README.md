@@ -2,7 +2,7 @@
 
 AivisSpeechで生成した読み上げ音声を解析し、そのピッチと母音・子音の
 区間（脱落・無声化を含む）を、CVVC音源＋UTAU用resampler＋wavtoolで
-再演して音声を出力するソフトの最初の切り分け。GUIなしCLI。
+再演して音声を出力するソフトの最初の切り分け。GUIとCLIがある。
 構想の詳細は [CONCEPT.md](CONCEPT.md)。
 
 ## 仕組み
@@ -38,7 +38,7 @@ CVVCの原音設定では先行発声がC/V・V/C境界にあるため、ノー�
 ```powershell
 git clone https://github.com/mucha0w0/uttsusu.git
 cd uttsusu
-python -m unittest discover -s tests   # 動作確認（12件OKになればよい）
+python -m unittest discover -s tests   # 動作確認（16件OKになればよい）
 pip install praat-parselmouth          # F0推定（--praat）に必要
 ```
 
@@ -86,9 +86,18 @@ CVVC音源フォルダ（`oto.ini` のある場所）と、resampler.exe /
 wavtool.exe のパスを用意する。UTAU同梱品ならUTAUのインストール
 フォルダ内にある。
 
-### 5. 実行
+### 5. 事前チェックと実行
 
-まず `--dry-run` でコマンド列だけ確認し、問題なければ外して実行する:
+GUI（`python -m uttsusu gui`）で各パスを一度指定して保存しておくと、
+`doctor` がその設定を読んで、AivisSpeech接続・スタイルID・解析エンジンの
+形式・音源のCVVCエイリアス・resampler/wavtool・parselmouthをまとめて
+確認する:
+
+```powershell
+python -m uttsusu doctor
+```
+
+NGが出た項目を直してから実行する。まず `--dry-run` でコマンド列だけ確認し、問題なければ外して実行する:
 
 ```powershell
 python -m uttsusu run `
@@ -177,6 +186,7 @@ python3 -m uttsusu run \
 | `uttsusu/render.py` | resampler/wavtoolコマンド構築・実行・キャッシュ |
 | `uttsusu/cli.py` | CLI |
 | `uttsusu/gui.py` | tkinter GUI（設定保存つき） |
+| `uttsusu/doctor.py` | 実機確認の事前チェック |
 
 教師・アライナ・レンダラは境界を分けてあるので差し替え可能。
 
@@ -216,4 +226,4 @@ python3 -m unittest discover -s tests -v
 1. 実機確認：Windows環境でAivisSpeech＋CVVC音源＋実resampler/wavtoolを通す
 2. 脱落の実例観察：AivisSpeech音声で区間・有声性がどう出るか見て閾値を調整
 3. 境界精密化と、Velocity/STP/エンベロープの補正計算
-4. GUI（OTOcetera構成に寄せるかはその時点で判断）
+4. GUIの本格化（OTOcetera構成に寄せるかはその時点で判断）

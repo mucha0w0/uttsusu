@@ -36,6 +36,16 @@ def main(argv=None) -> int:
 
     sub.add_parser("gui", help="GUIを開く")
 
+    p = sub.add_parser("doctor",
+                       help="実機確認の事前チェック（既定はGUI保存設定）")
+    p.add_argument("--engine-url", help="AivisSpeech Engine URL")
+    p.add_argument("--speaker", help="AivisSpeechのスタイルID")
+    p.add_argument("--align-engine-dir",
+                   help="MMS+Praatエンジンフォルダ")
+    p.add_argument("--voicebank", help="CVVC音源フォルダ")
+    p.add_argument("--resampler")
+    p.add_argument("--wavtool")
+
     p = sub.add_parser("speakers", help="AivisSpeechの話者一覧")
     p.add_argument("--engine-url", default=DEFAULT_ENGINE_URL)
 
@@ -69,6 +79,18 @@ def main(argv=None) -> int:
     if args.command == "gui":
         from .gui import launch
         return launch()
+    if args.command == "doctor":
+        from .doctor import format_checks, run_checks
+        from .gui import load_settings
+        settings = load_settings()
+        for key in ("engine_url", "speaker", "align_engine_dir",
+                    "voicebank", "resampler", "wavtool"):
+            value = getattr(args, key)
+            if value:
+                settings[key] = value
+        checks = run_checks(settings)
+        print(format_checks(checks))
+        return 1 if any(status == "ng" for status, _, _ in checks) else 0
     if args.command == "speakers":
         client = AivisSpeechClient(args.engine_url)
         for speaker in client.speakers():
