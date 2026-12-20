@@ -383,6 +383,19 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                     oto=oto, mora_text=mora.text, target_pre_ms=c_ms,
                     warnings=[] if oto else
                     [f"エイリアスがありません: {candidates}"]))
+            elif (mora.kind == "V" and prev is not None
+                    and prev.vowel == mora.vowel and notes
+                    and notes[-1].kind in ("CV", "VV")):
+                # Same vowel continuing (おお/ー): one long vowel note,
+                # not a VV transition.
+                notes[-1].duration_ms += v_ms
+                _, bend = pitch_for(
+                    notes[-1].start_ms / 1000,
+                    notes[-1].start_ms / 1000
+                    + notes[-1].duration_ms / 1000,
+                    notes[-1].duration_ms, notes[-1].oto,
+                    notes[-1].velocity)
+                notes[-1].pitchbend = bend
             elif mora.kind in ("V", "N"):
                 # Continuous-style VV aliases: 「a あ」「i あ」 (previous
                 # vowel + this kana). Long-vowel ー uses its vowel kana.
