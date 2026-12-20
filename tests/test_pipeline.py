@@ -117,14 +117,13 @@ class NotesTest(unittest.TestCase):
             notes, warnings = build_notes(
                 moras, ALIGNMENT["phones"],
                 F0Track.from_list(ALIGNMENT["f0"]), vb, NoteConfig())
-            self.assertEqual([n.alias for n in notes],
-                             ["- で", "e s", "す", "u R"])
-            self.assertEqual([n.kind for n in notes],
-                             ["CV", "VC", "CV", "end"])
+            # Final u is devoicing-candidate, 20ms, unvoiced -> dropped:
+            # CV omitted, its interval goes to the VC note, no ending.
+            self.assertEqual([n.alias for n in notes], ["- で", "e s"])
+            self.assertEqual([n.kind for n in notes], ["CV", "VC"])
             self.assertAlmostEqual(notes[0].duration_ms, 120)  # vowel span
-            self.assertAlmostEqual(notes[1].duration_ms, 80)   # consonant
-            self.assertTrue(notes[2].devoiced)                 # short u
-            self.assertEqual(notes[2].intensity, 60.0)
+            self.assertAlmostEqual(notes[1].duration_ms, 100)  # 80 + 20
+            self.assertTrue(notes[1].dropped)
             self.assertTrue(all(n.oto for n in notes))
             # 200Hz -> MIDI 55 (G3) approx
             self.assertEqual(notes[0].note_num, 55)
@@ -205,7 +204,7 @@ class EndToEndTest(unittest.TestCase):
             self.assertTrue(out.exists() and out.stat().st_size > 0)
             notes = json.loads((work / "notes.json").read_text())
             self.assertEqual([n["alias"] for n in notes["notes"]],
-                             ["- で", "e s", "す", "u R"])
+                             ["- で", "e s"])
             commands = (work / "commands.txt").read_text()
             self.assertIn("resampler.py", commands)
             self.assertIn("wavtool.py", commands)

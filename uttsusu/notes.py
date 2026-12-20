@@ -157,6 +157,7 @@ class Note:
     oto: OtoEntry | None = None
     mora_text: str = ""
     devoiced: bool = False
+    dropped: bool = False
     warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -353,20 +354,43 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                 candidates = [mora.text]
                 oto = vb.find(candidates)
                 voiced = f0.voiced_ratio(v_start, v_start + v_ms / 1000)
-                devoiced = mora.devoiced or (
-                    v_ms < cfg.vowel_drop_ms
-                    and (mora.devoicing_candidate
-                         or voiced < cfg.voiced_ratio_min))
+                # Forced alignment assigns an interval even to a dropped
+                # vowel (borrowing time from the consonants), so duration
+                # alone under-detects. Combine the devoicing environment
+                # with actual voicing: candidate + mostly unvoiced means
+                # the vowel is not really there, whatever its interval.
+                candidate = mora.devoiced or mora.devoicing_candidate
+                dropped = candidate and voiced < cfg.voiced_ratio_min \
+                    and v_ms < 90
+                devoiced = candidate and (v_ms < 60 or voiced < 0.5)
+                if dropped and notes and notes[-1].kind == "VC" \
+                        and notes[-1].mora_text == mora.text:
+                    # Omit the CV note; its interval is really consonant
+                    # time, so give it to the VC note. Clearing the vowel
+                    # also stops the next VC from re-adding a vowel tail.
+                    notes[-1].duration_ms += v_ms
+                    notes[-1].dropped = True
+                    warnings.append(
+                        f"母音脱落と判定しCVを省略: {mora.text} "
+                        f"(区間{v_ms:.0f}ms, 有声率{voiced:.2f})")
+                    mora.vowel = None
+                    prev = mora
+                    continue
                 duration = max(v_ms, cfg.min_note_ms)
+                intensity = 100.0
+                if dropped:
+                    duration, intensity = 15.0, 30.0
+                elif devoiced:
+                    duration, intensity = min(duration, 40.0), 40.0
                 note_num, bend = pitch_for(v_start, v_start + v_ms / 1000,
                                            duration, oto, _velocity_for(oto, c_ms))
                 notes.append(Note(
                     oto.alias if oto else candidates[0], "CV",
                     v_start * 1000, duration, note_num,
                     velocity=_velocity_for(oto, c_ms),
-                    intensity=60.0 if devoiced else 100.0,
+                    intensity=intensity,
                     pitchbend=bend, oto=oto, mora_text=mora.text,
-                    devoiced=devoiced,
+                    devoiced=devoiced, dropped=dropped,
                     warnings=[] if oto else
                     [f"エイリアスがありません: {candidates}"]))
             prev = mora
