@@ -20,6 +20,103 @@ CVVCの原音設定では先行発声がC/V・V/C境界にあるため、ノー�
 解析した音素境界に一致させられる。脱落判定は初期ルール
 （区間長＋有声性、閾値はオプションで変更可）。
 
+## 導入方法（Windows）
+
+必要なもの:
+
+| 部品 | 入手先 | 備考 |
+| --- | --- | --- |
+| Python 3.11+ | [python.org](https://www.python.org/downloads/windows/) | インストーラーで「Add python.exe to PATH」にチェック |
+| Git | [git-scm.com](https://git-scm.com/download/win) | clone用。zipダウンロードでも可 |
+| AivisSpeech | [公式サイト](https://aivis-project.com/) | エンジン同梱。教師TTS |
+| MMS+Praatエンジン | [OTOcetera-engine-mms-praat Releases](https://github.com/mucha0w0/OTOcetera-engine-mms-praat/releases) | 音素区間解析。約1.2GB |
+| CVVC音源 | 利用者が用意 | `oto.ini` のあるフォルダ |
+| resampler / wavtool | UTAU同梱品など | 利用者が用意 |
+
+### 1. ウッツス本体
+
+```powershell
+git clone https://github.com/mucha0w0/uttsusu.git
+cd uttsusu
+python -m unittest discover -s tests   # 動作確認（8件OKになればよい）
+pip install praat-parselmouth          # F0推定（--praat）に必要
+```
+
+本体は標準ライブラリのみで、追加依存はparselmouthだけ。
+
+### 2. AivisSpeech（教師）
+
+1. 公式サイトからWindows版インストーラーを入れて起動する。
+   エンジンは同梱され、起動と同時に `http://127.0.0.1:10101` で待ち受ける
+2. 初回起動時はデフォルトモデル（約250MB）とBERTモデル（約650MB）の
+   自動ダウンロードで数分かかることがある
+3. 使うモデルはアプリ内「設定」→「音声合成モデルの管理」から追加する。
+   教師用にはACMLライセンスのモデルがおすすめ
+   （生成音声の商用利用可・クレジット不要）
+4. 起動した状態で接続とスタイルIDを確認する:
+
+```powershell
+python -m uttsusu speakers
+```
+
+エディタなしでエンジンだけ動かす場合は、同梱の
+`C:\Program Files\AivisSpeech\AivisSpeech-Engine\run.exe`
+（ユーザー権限インストールでは
+`%LocalAppData%\Programs\AivisSpeech\AivisSpeech-Engine\run.exe`）を
+直接起動する。GPU利用は `--use_gpu` オプション。
+
+### 3. MMS+Praatエンジン（解析）
+
+OTOceteraに導入済みなら、そのフォルダをそのまま流用できる:
+
+```text
+%LocalAppData%\OTOcetera\engines\otocetera.mms.praat
+```
+
+未導入の場合は Releases から `otocetera.mms.praat.otcex` を
+ダウンロードし、zipとして展開して出てくる `otocetera.mms.praat`
+フォルダ（中に `manifest.json` がある）を好きな場所に置く。
+初回起動時に同梱ランタイムがフォルダ内の `runtime/` へ展開されるため、
+初回だけ少し時間がかかる。旧エンジン（id `mms.praat`）とは互換性がなく、
+apiVersion 1 の新形式だけ使える。
+
+### 4. 音源・resampler・wavtool
+
+CVVC音源フォルダ（`oto.ini` のある場所）と、resampler.exe /
+wavtool.exe のパスを用意する。UTAU同梱品ならUTAUのインストール
+フォルダ内にある。
+
+### 5. 実行
+
+まず `--dry-run` でコマンド列だけ確認し、問題なければ外して実行する:
+
+```powershell
+python -m uttsusu run `
+  --text "これはテストです" --speaker <スタイルID> `
+  --align-engine-dir "$env:LocalAppData\OTOcetera\engines\otocetera.mms.praat" `
+  --praat `
+  --voicebank "C:\path\to\CVVC音源" `
+  --resampler "C:\path\to\resampler.exe" `
+  --wavtool "C:\path\to\wavtool.exe" `
+  --out out.wav --work-dir work
+```
+
+`work/` に中間ファイル（`teacher.wav` / `query.json` / `moras.json` /
+`alignment.json` / `notes.json` / `commands.txt` / `cache/`）が残るので、
+各段の結果を検査できる。
+
+### トラブルシューティング
+
+- `speakers` で繋がらない: AivisSpeech（またはエンジン単体）が
+  起動しているか、ポート10101が他と競合していないか確認する
+- apiVersionエラー: 旧形式エンジン（id `mms.praat`）を指定している。
+  新しい `.otcex` を導入し直す
+- エイリアスが見つからない: 音源のCVVC表記が代表形
+  （`- か` / `か` / `a k` / `a い` / `a R` / `R`）と違う。
+  警告に出るエイリアス名を確認する
+- parselmouthのimportエラー: `pip install praat-parselmouth` を
+  ウッツスを実行するPythonと同じ環境に入れる
+
 ## 使い方
 
 Python 3.11+、標準ライブラリのみ（Praat経路だけ任意依存）。
