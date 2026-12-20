@@ -174,3 +174,22 @@ class DevoicingScoreTest(unittest.TestCase):
             {"text": "ス", "consonant": "s", "vowel": "u"},
             {"text": "ギ", "consonant": "g", "vowel": "i"}], accent=1))
         self.assertLess(m[0].devoicing_score, 0.4)
+
+
+class ExactBoundaryTest(unittest.TestCase):
+    def test_target_pre_forces_stp_and_centered_envelope(self):
+        from uttsusu.render import _layout
+        oto = OtoEntry(Path("x.wav"), "か", consonant=200,
+                       preutterance=120, overlap=60)
+        prev = Note("あ", "CV", 0, 100, oto=oto)
+        # velocity capped: scaled pre = 60, teacher consonant = 30
+        note = Note("か", "CV", 100, 100, velocity=200, oto=oto,
+                    target_pre_ms=30)
+        layout = _layout([prev, note])
+        self.assertAlmostEqual(layout[1]["pre"], 30)
+        self.assertAlmostEqual(layout[1]["stp"], 30)
+        env = layout[1]["envelope"]
+        # p1 = from -30 to -15, p5 = -15..+15 centred on boundary
+        self.assertEqual(env[1], "15")
+        self.assertEqual(env[9], "30")
+        self.assertEqual(env[4], "0")

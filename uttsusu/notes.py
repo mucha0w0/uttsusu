@@ -159,6 +159,7 @@ class Note:
     mora_text: str = ""
     devoiced: bool = False
     dropped: bool = False
+    target_pre_ms: float = 0.0  # desired scaled preutterance (teacher)
     warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -379,7 +380,7 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                     oto.alias if oto else candidates[0], "CV",
                     v_start * 1000, duration, note_num,
                     velocity=_velocity_for(oto, c_ms), pitchbend=bend,
-                    oto=oto, mora_text=mora.text,
+                    oto=oto, mora_text=mora.text, target_pre_ms=c_ms,
                     warnings=[] if oto else
                     [f"エイリアスがありません: {candidates}"]))
             elif mora.kind in ("V", "N"):
@@ -396,6 +397,7 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                     oto.alias if oto else candidates[0], "VV",
                     v_start * 1000, duration, note_num,
                     velocity=vv_velocity, pitchbend=bend,
+                    target_pre_ms=notes[-1].duration_ms if notes else 0,
                     oto=oto, mora_text=mora.text,
                     warnings=[] if oto else
                     [f"エイリアスがありません: {candidates}"]))
@@ -424,6 +426,8 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                             c_start * 1000 - (vc_ms - c_ms), vc_ms,
                             note_num, velocity=vc_velocity,
                             pitchbend=bend,
+                            target_pre_ms=notes[-1].duration_ms
+                            if notes else 0,
                             oto=oto, mora_text=mora.text,
                             warnings=[] if oto else
                             [f"エイリアスがありません: {candidates}"]))
@@ -494,6 +498,7 @@ def build_notes(moras: list[Mora], phones: list[dict], f0: F0Track,
                     intensity=intensity,
                     pitchbend=bend, oto=oto, mora_text=mora.text,
                     devoiced=devoiced, dropped=dropped,
+                    target_pre_ms=c_ms,
                     warnings=[] if oto else
                     [f"エイリアスがありません: {candidates}"]))
             prev = mora

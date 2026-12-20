@@ -49,6 +49,15 @@ def _layout(notes: list[Note]) -> list[dict]:
         auto_pre = note.oto.preutterance * stretch
         auto_ovl = note.oto.overlap * stretch
         pre, ovl = auto_pre, auto_ovl
+        # Exact-boundary correction: velocity is capped at 200, so the
+        # scaled preutterance can still exceed the teacher's consonant
+        # (or previous vowel) length. Force the effective preutterance
+        # to the target and skip the excess sample head via STP, so the
+        # boundary phoneme onset lands on the teacher timeline.
+        if note.target_pre_ms > 0 and auto_pre > note.target_pre_ms:
+            ratio = note.target_pre_ms / auto_pre
+            pre = note.target_pre_ms
+            ovl = auto_ovl * ratio
         prev = notes[i - 1] if i > 0 else None
         if prev is not None and prev.kind != "rest":
             prev_dur = prev.duration_ms
@@ -59,7 +68,7 @@ def _layout(notes: list[Note]) -> list[dict]:
             prev_pre = layout[i - 1]["pre"]
             if prev_pre < 5:
                 max_pre = min(max_pre, prev_dur + prev_pre - 5)
-            if auto_pre > max_pre:
+            if pre > max_pre:
                 ratio = max_pre / auto_pre if auto_pre > 0 else 0.0
                 pre = max_pre
                 ovl = auto_ovl * ratio
@@ -79,19 +88,32 @@ def _layout(notes: list[Note]) -> list[dict]:
         tail_overlap = max(layout[i + 1]["overlap"], 0.0) if adjacent else 0.0
         layout[i]["dur_correction"] = (layout[i]["pre"] - tail_intrude
                                        + tail_overlap)
-        # Envelope (OpenUtau ValidateEnvelope + ExeWavtool.GetEnvelope):
-        # fade-in = overlap when crossfading, fade-out = next overlap.
+        # Envelope: crossfade centred on the note boundary (+-15ms), so
+        # the perceived phoneme transition midpoint is the boundary
+        # itself. The oto overlap (often preutterance/2, 50-75ms in
+        # VCV-derived banks) would otherwise finish the fade well
+        # before the boundary and shift perceived onsets early.
         pre, ovl = layout[i]["pre"], layout[i]["overlap"]
-        fade_in = min(ovl, 30.0) if (i > 0 and notes[i - 1].kind != "rest"
-                          and ovl > 0) else 5.0
-        fade_out = min(tail_overlap, 30.0) if tail_overlap > 0 else 10.0
+        prev_adjacent = i > 0 and notes[i - 1].kind != "rest"
         p0 = -pre
-        p1 = max(p0 + 5, p0 + fade_in)
-        p2 = max(0.0, p1)
+        if prev_adjacent:
+            p1 = max(p0, -15.0)
+            p2 = 15.0
+            v2 = "0"
+        else:
+            p1 = p0 + 5.0
+            p2 = p1
+            v2 = "100"
         p4 = note.duration_ms - tail_intrude + tail_overlap
-        p3 = max(p2, p4 - fade_out)
+        if adjacent:
+            p3 = note.duration_ms - 15.0
+            p4 = max(p4, note.duration_ms + 15.0)
+        else:
+            p3 = p4 - 10.0
+        p1 = min(p1, p2)
+        p3 = max(p2, min(p3, p4))
         layout[i]["envelope"] = [
-            "0", _fmt(p1 - p0), _fmt(p4 - p3), "0", "100", "100", "0",
+            "0", _fmt(p1 - p0), _fmt(p4 - p3), "0", v2, "100", "0",
             _fmt(ovl), "0", _fmt(p2 - p1), "100"]
     return layout
 
